@@ -2,7 +2,7 @@
 import type { ReadyCheckView } from "@shared/phone-api";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { readyCheckAlert, stopVibration } from "../alerts";
-import { readyCheckElapsed, run } from "../store";
+import { app, readyCheckElapsed, run } from "../store";
 
 const props = defineProps<{ readyCheck: ReadyCheckView }>();
 const busy = ref(false);
@@ -37,6 +37,7 @@ async function respond(accept: boolean) {
       </h1>
       <p class="sub" v-if="response === 'Accepted'">Waiting for the other players…</p>
       <p class="sub mono" v-else-if="response === 'None'">{{ secondsLeft }} s left</p>
+      <p class="sub" v-if="response === 'None' && app.state?.autoAccept">Accepting automatically…</p>
       <div class="bar" role="progressbar" :aria-valuenow="readyCheck.timer" aria-valuemin="0" :aria-valuemax="READY_CHECK_SECONDS">
         <div class="fill" :style="{ width: progress + '%' }"></div>
       </div>

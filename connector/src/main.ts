@@ -18,6 +18,8 @@ import readline from "node:readline";
 import * as sea from "node:sea";
 import { parseArgs } from "node:util";
 import QRCode from "qrcode";
+import { runAction } from "./actions";
+import { AutoAccept } from "./auto-accept";
 import { Champions } from "./champions";
 import { CHAT_CONVERSATIONS } from "./chat";
 import { runEventsMode } from "./cli/events";
@@ -271,8 +273,15 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     store,
     getLcu: () => manager.http,
     staticFiles: staticFiles(),
+    setAutoAccept: (on) => autoAccept.set(on),
   });
   const phoneSocket = attachPhoneSocket(server, { host: expectedHost({ host: lanHost, port: opts.port }), devices, limiter, store });
+  const autoAccept = new AutoAccept({
+    file: path.join(defaultDataDir(), "settings.json"),
+    store,
+    phonesOnline: () => phoneSocket.count(),
+    accept: () => runAction("ready-check/accept", undefined, { http: manager.http }),
+  });
 
   // Right after an update the previous Ward may still be letting go of the port.
   let portRetries = process.env[JUST_UPDATED_ENV] ? 10 : 0;
@@ -329,6 +338,7 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
   };
 
   const stop = () => {
+    autoAccept.close();
     phoneSocket.close();
     manager.stop();
     server.close();

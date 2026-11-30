@@ -1,7 +1,7 @@
 # Ward
 
 Control your League of Legends client from your phone over your home Wi-Fi. Step away from your desk without missing the queue pop. From the phone you can:
-- accept or decline ready checks
+- accept or decline ready checks, or let Ward accept them for you
 - choose the game mode (or open a lobby) and pick your two roles
 - start or cancel the queue
 - hover, ban and lock in champions
@@ -34,6 +34,9 @@ Good to know:
 - **Pairing another phone:** the QR code works once, and the typed code works once for 5 minutes. Click **New QR code** in the Ward window for new ones; after a phone pairs, the window shows fresh ones by itself.
 - **If your PC's address changes** (rare: your router usually gives the PC the same one each time), the Ward window's activity log says so. Scan the QR code once more, and add the home-screen icon again, because the old icon points to the old address.
 - **Add it to your home screen** (browser menu, "Add to Home Screen") so it opens like an app. On iPhone the icon doesn't share Safari's login, so open the icon and type the code there once.
+- **Auto-accept:** switch on **Auto-accept match** in the lobby or while queued, and Ward accepts ready checks by itself, two seconds after the match pops (so you can still tap Decline). It only does this while a phone has Ward open, so a match is never accepted while you're away from both the PC and the phone. The setting stays on until you switch it off.
+- **The screen stays on** while Ward is open on the phone, except during a game, so alerts aren't missed. If it still turns off, tap the screen once: phones only allow this after a tap.
+- **Dodge timer:** when League puts a delay on your queue (dodge timer, low-priority queue), the lobby and queue screens count it down. You can still tap **Find match**; League starts searching when it ends.
 - **Favorite champions:** long-press a champion in the grid to star it. When you're picking, starred champions come first.
 - **Swaps:** a teammate's swap request pops up with Accept and Decline. To ask someone, tap a teammate with the ⇄ badge.
 - **ARAM:** a **Bench** panel lists the bench champions (tap one to swap) and a **Reroll** button shows how many rerolls you have left. When League offers you only a few champions, the phone shows just those as big tiles.

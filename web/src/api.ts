@@ -124,7 +124,8 @@ export type ActionName =
   | "lobby/invite"
   | "lobby/mode"
   | "lobby/roles"
-  | "chat/send";
+  | "chat/send"
+  | "settings/auto-accept";
 
 export async function action(name: ActionName, body?: Record<string, unknown>): Promise<void> {
   const res = await authed(`/api/${name}`, {

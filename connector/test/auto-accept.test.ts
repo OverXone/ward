@@ -1,0 +1,97 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AutoAccept } from "../src/auto-accept";
+import type { LcuHttp } from "../src/lcu/http";
+import { Store, URI } from "../src/state/store";
+
+const tick = () => new Promise((r) => setImmediate(r));
+const event = (uri: string, data: unknown) => ({ uri, eventType: "Update", data });
+const readyCheck = (playerResponse = "None", timer = 0) => event(URI.readyCheck, { state: "InProgress", playerResponse, timer });
+
+async function setup(opts: { phones?: number; file?: string | null } = {}) {
+  const store = new Store();
+  store.setLcuStatus("connected");
+  // Answers a phase, so the store doesn't keep re-reading everything (which would clear the ready check).
+  store.attach({ getOrNull: async (p: string) => (p === URI.phase ? "Lobby" : null) } as unknown as LcuHttp);
+  await tick();
+  const phones = { n: opts.phones ?? 1 };
+  const accept = vi.fn(async () => undefined);
+  const auto = new AutoAccept({ file: opts.file ?? null, store, phonesOnline: () => phones.n, accept, delayMs: 2000 });
+  return { store, phones, accept, auto };
+}
+
+describe("auto-accept", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("is off by default and accepts nothing", async () => {
+    const { store, accept } = await setup();
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(accept).not.toHaveBeenCalled();
+    expect(store.state.autoAccept).toBe(false);
+  });
+
+  it("accepts after the delay once per ready check, and shows the setting on the phone", async () => {
+    const { store, accept, auto } = await setup();
+    auto.set(true);
+    expect(store.state.autoAccept).toBe(true);
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(accept).not.toHaveBeenCalled();
+    store.handleEvent(readyCheck("None", 1)); // timer ticks don't restart or repeat it
+    await vi.advanceTimersByTimeAsync(600);
+    expect(accept).toHaveBeenCalledTimes(1);
+    store.handleEvent(readyCheck("None", 3));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(accept).toHaveBeenCalledTimes(1);
+    // Next match: accepted again.
+    store.handleEvent({ uri: URI.readyCheck, eventType: "Delete", data: null });
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't accept when no phone is connected, but does if one connects in time", async () => {
+    const { store, accept, auto, phones } = await setup({ phones: 0 });
+    auto.set(true);
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(accept).not.toHaveBeenCalled();
+    phones.n = 1;
+    store.handleEvent(readyCheck("None", 4));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves it alone when I answer during the delay, or switch it off", async () => {
+    const { store, accept, auto } = await setup();
+    auto.set(true);
+    store.handleEvent(readyCheck());
+    store.handleEvent(readyCheck("Declined"));
+    await vi.advanceTimersByTimeAsync(3000);
+    store.handleEvent({ uri: URI.readyCheck, eventType: "Delete", data: null });
+    store.handleEvent(readyCheck());
+    auto.set(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("remembers the setting in its file", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ward-auto-"));
+    try {
+      const file = path.join(dir, "settings.json");
+      const first = await setup({ file });
+      first.auto.set(true);
+      first.auto.close();
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, autoAccept: true });
+      const second = await setup({ file });
+      expect(second.auto.enabled).toBe(true);
+      expect(second.store.state.autoAccept).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

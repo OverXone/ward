@@ -1,4 +1,4 @@
-import type { ChampionSummary, ChatView, PhoneState } from "@shared/phone-api";
+import type { ChampionSummary, ChatView, PenaltyKind, PhoneState } from "@shared/phone-api";
 import { reactive } from "vue";
 import { chatAlert } from "./alerts";
 import * as api from "./api";
@@ -16,6 +16,7 @@ export const app = reactive({
   csTimerBase: { value: -1, at: 0 },
   queueTimerBase: { value: -1, at: 0 },
   readyTimerBase: { value: -1, at: 0 },
+  penaltyTimerBase: { value: -1, at: 0 },
   toast: null as { text: string; kind: "error" | "info" } | null,
   busy: false,
   /** Monotonic tick so countdowns re-render. */
@@ -83,6 +84,9 @@ function onState(state: PhoneState): void {
   if (cs) app.csTimerBase = { value: cs.timeLeftMs, at: now };
   const q = state.queue;
   if (q && q.timeInQueue !== app.queueTimerBase.value) app.queueTimerBase = { value: q.timeInQueue, at: now };
+  const p = state.penalty;
+  if (!p) app.penaltyTimerBase = { value: -1, at: 0 };
+  else if (p.secondsLeft !== app.penaltyTimerBase.value) app.penaltyTimerBase = { value: p.secondsLeft, at: now };
   const rc = state.readyCheck;
   if (!rc) app.readyTimerBase = { value: -1, at: 0 };
   else if (rc.timer !== app.readyTimerBase.value) app.readyTimerBase = { value: rc.timer, at: now };
@@ -204,6 +208,23 @@ export function champSelectSecondsLeft(): number {
   if (base.value < 0) return 0;
   // Round down like the League client does; rounding up showed one second more than the PC.
   return Math.max(0, Math.floor((base.value - (app.now - base.at)) / 1000));
+}
+
+/** What the phone calls each kind of queue delay. */
+export const PENALTY_LABEL: Record<PenaltyKind, string> = {
+  dodge: "Dodge timer",
+  lowPriority: "Low-priority queue",
+  delay: "Queue delay",
+};
+
+/** m:ss */
+export const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
+
+/** Seconds left on a queue delay, counted down locally between pushes (0 = none). */
+export function penaltySecondsLeft(): number {
+  const base = app.penaltyTimerBase;
+  if (base.value < 0) return 0;
+  return Math.max(0, Math.ceil(base.value - (app.now - base.at) / 1000));
 }
 
 /** Seconds elapsed in the ready check (League sends whole seconds), counted up locally between pushes. */
