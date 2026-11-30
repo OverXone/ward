@@ -30,6 +30,8 @@ export interface ServerDeps {
   store: Store;
   getLcu: () => LcuHttp | null;
   staticFiles: StaticFiles;
+  /** Turns auto-accept on or off (see auto-accept.ts). */
+  setAutoAccept?: (on: boolean) => void;
 }
 
 const MAX_BODY = 1024;
@@ -206,6 +208,17 @@ export function createRequestHandler(deps: ServerDeps) {
         return;
       }
       return sendError(res, 404, "not found");
+    }
+
+    if (req.method === "POST" && path === "/api/settings/auto-accept") {
+      const body = (await readJsonBody(req)) as { on?: unknown } | undefined;
+      const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      if (keys.length !== 1 || keys[0] !== "on" || typeof body?.on !== "boolean") return sendError(res, 400, "on must be true or false");
+      if (!deps.setAutoAccept) return sendError(res, 404, "not found");
+      deps.setAutoAccept(body.on);
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      res.end();
+      return;
     }
 
     if (req.method === "POST") {

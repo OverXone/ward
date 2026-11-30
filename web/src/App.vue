@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watchEffect } from "vue";
 import InvitationCards from "./components/InvitationCards.vue";
 import ModeSheet from "./components/ModeSheet.vue";
 import ChampSelectScreen from "./screens/ChampSelectScreen.vue";
@@ -9,6 +9,7 @@ import QueueScreen from "./screens/QueueScreen.vue";
 import ReadyCheckScreen from "./screens/ReadyCheckScreen.vue";
 import StatusScreen from "./screens/StatusScreen.vue";
 import { app, unpairPhone } from "./store";
+import { keepAwake } from "./wake";
 
 type View =
   | { kind: "pair" }
@@ -53,6 +54,15 @@ const view = computed<View>(() => {
       return { kind: "status", title: String(s.phase), emoji: "⏳" };
   }
 });
+
+// The screen stays on everywhere except while a game is being played (the loading screen counts as waiting).
+const playing = computed(() => {
+  const s = app.state;
+  if (!s || s.lcu !== "connected") return false;
+  if (s.phase === "Reconnect") return true;
+  return (s.phase === "GameStart" || s.phase === "InProgress") && s.game !== "loading";
+});
+watchEffect(() => keepAwake(!playing.value));
 
 const reconnecting = computed(() => app.paired && app.state && app.socket !== "open");
 

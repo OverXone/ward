@@ -11,7 +11,7 @@ import { log } from "../log";
 import type { LcuEvent } from "../lcu/socket";
 import { Handles } from "../handles";
 import { Chat, CHAT_CONVERSATIONS, chatRoomFor, type ChatMember, type ChatRoom } from "../chat";
-import type { InvitationView, LcuStatus, LobbyView, PhoneState, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
+import type { InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
 import { readPlayableChampions } from "../ownership";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
 import { LiveGameWatch, type LiveGameOptions } from "../live-game";
@@ -23,6 +23,8 @@ export const URI = {
   phase: "/lol-gameflow/v1/gameflow-phase",
   lobby: "/lol-lobby/v2/lobby",
   search: "/lol-matchmaking/v1/search",
+  /** The lobby's view of the search: may still list a queue delay after the search was cancelled. */
+  searchState: "/lol-lobby/v2/lobby/matchmaking/search-state",
   readyCheck: "/lol-matchmaking/v1/ready-check",
   session: "/lol-champ-select/v1/session",
   pickable: "/lol-champ-select/v1/pickable-champion-ids",
@@ -54,7 +56,7 @@ const ROLE_SET: ReadonlySet<string> = new Set<Role>(["TOP", "JUNGLE", "MIDDLE", 
 /** League's role string, or UNSELECTED for anything else (empty, missing, unknown). */
 export const roleOf = (v: unknown): Role => (typeof v === "string" && ROLE_SET.has(v) ? (v as Role) : "UNSELECTED");
 
-interface RawSearch {
+export interface RawSearch {
   searchState?: string;
   timeInQueue?: number;
   estimatedQueueTime?: number;
@@ -83,6 +85,7 @@ type Raw = {
   phase: string | null;
   lobby: RawLobby | null;
   search: RawSearch | null;
+  searchState: RawSearch | null;
   readyCheck: RawReadyCheck | null;
   session: LcuSession | null;
   pickable: number[] | null;
@@ -95,6 +98,7 @@ const emptyRaw = (): Raw => ({
   phase: null,
   lobby: null,
   search: null,
+  searchState: null,
   readyCheck: null,
   session: null,
   pickable: null,
@@ -173,18 +177,35 @@ export function deriveInvitations(
     });
 }
 
+/** The longest wait a search answer reports, and what kind it is (null = none). */
+export function penaltyOf(search: RawSearch | null): { seconds: number; kind: PenaltyKind } | null {
+  if (!search || typeof search !== "object") return null;
+  let best: { seconds: number; kind: PenaltyKind } | null = null;
+  for (const e of Array.isArray(search.errors) ? search.errors : []) {
+    const seconds = Number(e?.penaltyTimeRemaining);
+    if (seconds > 0 && (!best || seconds > best.seconds)) {
+      best = { seconds, kind: /DODGE|READY_CHECK/i.test(String(e?.errorType ?? "")) ? "dodge" : "delay" };
+    }
+  }
+  const low = Number(search.lowPriorityData?.penaltyTimeRemaining);
+  if (low > 0 && (!best || low > best.seconds)) best = { seconds: low, kind: "lowPriority" };
+  return best;
+}
+
+/** Phases in which League can report a queue delay; outside them, a search answer is left over from before. */
+const PENALTY_PHASES: ReadonlySet<string> = new Set(["Lobby", "Matchmaking"]);
+/** Phases that mean a match was found, so any queue delay is over. */
+const MATCH_PHASES: ReadonlySet<string> = new Set(["ReadyCheck", "ChampSelect", "GameStart", "InProgress", "Reconnect"]);
+
 export function deriveQueue(search: RawSearch | null): QueueView | null {
   if (!search) return null;
   const errors = Array.isArray(search.errors) ? search.errors : [];
-  const penalties = [
-    ...errors.map((e) => e.penaltyTimeRemaining ?? 0),
-    search.lowPriorityData?.penaltyTimeRemaining ?? 0,
-  ].filter((n) => typeof n === "number" && n > 0);
+  const penalty = penaltyOf(search);
   return {
     searchState: String(search.searchState ?? "Invalid"),
     timeInQueue: Math.max(0, Number(search.timeInQueue) || 0),
     estimatedQueueTime: Math.max(0, Number(search.estimatedQueueTime) || 0),
-    penaltySeconds: penalties.length ? Math.ceil(Math.max(...penalties)) : 0,
+    penaltySeconds: penalty ? Math.ceil(penalty.seconds) : 0,
     errors: errors
       .map((e) => String(e.message || e.errorType || ""))
       .filter(Boolean)
@@ -234,12 +255,26 @@ export class Store extends EventEmitter {
   readonly chat = new Chat(() => this.recompute());
   /** Loading screen or started, while a game runs (see live-game.ts). */
   private readonly liveGame: LiveGameWatch;
+  /** The queue delay League last reported, kept after a cancelled search drops it (see notePenalty). */
+  private penalty: { endsAt: number; kind: PenaltyKind } | null = null;
+  /** The last delay read from each search endpoint: a left-over answer repeats it exactly. */
+  private penaltyReadings = new Map<Key, number>();
+  private penaltyTimer: NodeJS.Timeout | null = null;
+  private readonly now: () => number;
+  private autoAccept = false;
   state: PhoneState;
 
-  constructor(opts: { liveGame?: LiveGameOptions } = {}) {
+  constructor(opts: { liveGame?: LiveGameOptions; now?: () => number } = {}) {
     super();
+    this.now = opts.now ?? Date.now;
     this.liveGame = new LiveGameWatch(() => this.recompute(), opts.liveGame);
     this.state = this.derive();
+  }
+
+  /** Shown on the phone (the setting itself lives in auto-accept.ts). */
+  setAutoAccept(on: boolean): void {
+    this.autoAccept = on;
+    this.recompute();
   }
 
   setLcuStatus(status: LcuStatus): void {
@@ -257,6 +292,7 @@ export class Store extends EventEmitter {
     this.inviterNames.clear();
     this.inviterLookups.clear();
     this.handles.clear();
+    this.clearPenalty();
     this.chat.attach(http);
     void this.refreshAll();
     // The client's API list names no event for received invitations, so also re-read them (GET only).
@@ -269,6 +305,7 @@ export class Store extends EventEmitter {
     this.http = null;
     this.raw = emptyRaw();
     this.chat.detach();
+    this.clearPenalty();
     if (this.invitationPoll) clearInterval(this.invitationPoll);
     this.invitationPoll = null;
     if (this.snapshotRetry) clearTimeout(this.snapshotRetry);
@@ -460,6 +497,8 @@ export class Store extends EventEmitter {
         this.raw[key] = value && typeof value === "object" ? (value as never) : null;
     }
 
+    if (key === "search" || key === "searchState") this.notePenalty(key, this.raw[key]);
+    if (key === "phase" && this.raw.phase !== null && MATCH_PHASES.has(this.raw.phase)) this.clearPenalty();
     if (key === "lobby") void this.ensureQueueName(this.raw.lobby?.gameConfig?.queueId);
     if (key === "invitations") this.lookUpInvitations();
 
@@ -471,6 +510,46 @@ export class Store extends EventEmitter {
         void this.refreshAll();
       }
     }
+  }
+
+  /**
+   * Remembers a queue delay League reports, so the lobby can still show it after the search is
+   * cancelled (League then stops sending it). Each reading sets the end time; a reading that
+   * repeats the last one exactly is ignored, since the real client keeps old search answers around.
+   */
+  private notePenalty(key: Key, search: RawSearch | null): void {
+    const phase = this.raw.phase;
+    if (phase === null || !PENALTY_PHASES.has(phase)) return;
+    const found = penaltyOf(search);
+    if (!found) {
+      // Searching with nothing in the way: whatever delay there was is over.
+      if (key === "search" && phase === "Matchmaking" && search?.searchState === "Searching") this.clearPenalty();
+      return;
+    }
+    if (this.penaltyReadings.get(key) === found.seconds) return;
+    this.penaltyReadings.set(key, found.seconds);
+    const endsAt = this.now() + found.seconds * 1000;
+    if (this.penalty?.kind !== found.kind || Math.abs(this.penalty.endsAt - endsAt) > 1500) {
+      log.info(`Queue delay (${found.kind}): ${Math.ceil(found.seconds)} s left`);
+    }
+    this.penalty = { endsAt, kind: found.kind };
+    if (this.penaltyTimer) clearTimeout(this.penaltyTimer);
+    // Drop it from the phone's state once it runs out.
+    this.penaltyTimer = setTimeout(() => this.recompute(), found.seconds * 1000 + 500);
+    this.penaltyTimer.unref?.();
+  }
+
+  private clearPenalty(): void {
+    this.penalty = null;
+    this.penaltyReadings.clear();
+    if (this.penaltyTimer) clearTimeout(this.penaltyTimer);
+    this.penaltyTimer = null;
+  }
+
+  private penaltyView(): PenaltyView | null {
+    if (!this.penalty) return null;
+    const secondsLeft = Math.ceil((this.penalty.endsAt - this.now()) / 1000);
+    return secondsLeft > 0 ? { kind: this.penalty.kind, secondsLeft } : null;
   }
 
   private async pollInvitations(): Promise<void> {
@@ -537,6 +616,9 @@ export class Store extends EventEmitter {
       invitations: connected ? deriveInvitations(r.invitations, this.inviterNames, this.queueNames, this.handles) : [],
       game: connected && r.phase !== null && GAME_PHASES.has(r.phase) ? (this.liveGame?.stage ?? null) : null,
       chat: null,
+      // derive() also runs from the constructor, before the fields above are set.
+      penalty: connected && this.penalty ? this.penaltyView() : null,
+      autoAccept: !!this.autoAccept,
     };
   }
 

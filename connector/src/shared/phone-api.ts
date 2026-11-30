@@ -70,6 +70,16 @@ export interface QueueView {
   errors: string[];
 }
 
+/** dodge = left a champ select or missed ready checks; lowPriority = League's leaver queue; delay = any other wait League puts on queueing. */
+export type PenaltyKind = "dodge" | "lowPriority" | "delay";
+
+/** A wait League puts on my next queue, remembered from the last time League reported it. */
+export interface PenaltyView {
+  kind: PenaltyKind;
+  /** Seconds left when this state was sent. */
+  secondsLeft: number;
+}
+
 export interface ReadyCheckView {
   state: string; // "InProgress" | "Invalid" | ...
   playerResponse: string; // "None" | "Accepted" | "Declined"
@@ -218,6 +228,10 @@ export interface PhoneState {
   game: "loading" | "playing" | null;
   /** The chat of the lobby or champ select I'm in (null when there's none). */
   chat: ChatView | null;
+  /** A queue delay still running (null when none is known). */
+  penalty: PenaltyView | null;
+  /** Ward accepts ready checks by itself while a phone is connected. */
+  autoAccept: boolean;
 }
 
 export interface ChampionSummary {

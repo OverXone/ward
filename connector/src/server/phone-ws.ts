@@ -31,7 +31,7 @@ function reject(socket: Duplex, status: string): void {
   socket.destroy();
 }
 
-export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): { close(): void } {
+export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): { close(): void; count(): number } {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const clients = new Set<WebSocket>();
   const alive = new WeakMap<WebSocket, boolean>();
@@ -120,6 +120,8 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): {
   }, HEARTBEAT_MS);
 
   return {
+    /** Phones signed in on the socket right now (pages open, screen on). */
+    count: () => clients.size,
     close() {
       clearInterval(heartbeat);
       deps.store.off("change", onChange);

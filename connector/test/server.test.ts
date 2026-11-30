@@ -30,6 +30,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
   let host = "";
   let code = "";
   let ticket = "";
+  const autoAccept: boolean[] = [];
 
   beforeAll(async () => {
     // The Host check needs the port up front, so grab a free one first.
@@ -49,6 +50,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
       loadout: new Loadout(),
       store,
       getLcu: () => null,
+      setAutoAccept: (on) => void autoAccept.push(on),
       staticFiles: new Map([["/index.html", { contentType: "text/html", body: Buffer.from("<h1>ui</h1>"), immutable: false }]]),
     });
     await new Promise<void>((r) => server.listen(port, lanIp, () => r()));
@@ -117,6 +119,18 @@ describe.skipIf(!lanIp)("LAN server", () => {
     expect((await req("/api/champ-select/hover", { method: "POST", headers, body: JSON.stringify({ championId: 1, pad: "x".repeat(2000) }) })).status).toBe(413);
     // valid body, but no client connected
     expect((await req("/api/champ-select/hover", { method: "POST", headers, body: '{"championId":1}' })).status).toBe(503);
+  });
+
+  it("switches auto-accept with a strict body, only for a paired phone", async () => {
+    const headers = { ...auth(), "Content-Type": "application/json" };
+    const path = "/api/settings/auto-accept";
+    expect((await req(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"on":true}' })).status).toBe(401);
+    for (const body of ['{"on":"yes"}', '{"on":true,"x":1}', "[true]", "{}"]) {
+      expect((await req(path, { method: "POST", headers, body })).status).toBe(400);
+    }
+    expect((await req(path, { method: "POST", headers, body: '{"on":true}' })).status).toBe(204);
+    expect((await req(path, { method: "POST", headers, body: '{"on":false}' })).status).toBe(204);
+    expect(autoAccept).toEqual([true, false]);
   });
 
   const json = { "Content-Type": "application/json" };

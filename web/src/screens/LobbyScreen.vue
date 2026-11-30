@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { LobbyView } from "@shared/phone-api";
 import { computed, ref } from "vue";
+import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
 import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
-import { run } from "../store";
+import { app, clock, PENALTY_LABEL, penaltySecondsLeft, run } from "../store";
 
 const props = defineProps<{ lobby: LobbyView | null }>();
 const busy = ref(false);
@@ -17,6 +18,14 @@ const rolesMissing = computed(() => {
   if (!l?.showRoles) return false;
   const [first, second] = l.roles;
   return first === "UNSELECTED" || (first !== "FILL" && second === "UNSELECTED");
+});
+
+// A delay League reported earlier (say, after cancelling a queue with a dodge timer). The queue can
+// still be started; League holds the search until the timer ends.
+const penalty = computed(() => {
+  const kind = app.state?.penalty?.kind;
+  const left = penaltySecondsLeft();
+  return kind && left > 0 ? `${PENALTY_LABEL[kind]}: ${clock(left)} left` : null;
 });
 
 const blocker = computed(() => {
@@ -45,9 +54,11 @@ async function startQueue() {
       </button>
       <h1 v-else class="title">{{ lobby?.queueName ?? "Lobby" }}</h1>
       <p class="sub" v-if="lobby">{{ lobby.memberCount }} {{ lobby.memberCount === 1 ? "player" : "players" }} in party</p>
+      <p class="penalty mono" v-if="penalty" role="status">{{ penalty }}</p>
     </div>
     <RolePicker v-if="lobby?.showRoles" :roles="lobby.roles" />
     <ChatButton />
+    <AutoAcceptToggle />
     <div class="tools">
       <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">Invite friends</button>
     </div>
@@ -102,6 +113,11 @@ async function startQueue() {
   flex-direction: column;
   gap: 12px;
   padding-bottom: var(--safe-bottom);
+}
+.penalty {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
 }
 .blocker {
   margin: 0;

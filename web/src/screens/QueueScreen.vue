@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import type { QueueView } from "@shared/phone-api";
 import { computed, ref } from "vue";
+import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
-import { queueSeconds, run } from "../store";
+import { app, clock, PENALTY_LABEL, penaltySecondsLeft, queueSeconds, run } from "../store";
 
 const props = defineProps<{ queue: QueueView | null; queueName: string | null }>();
 const busy = ref(false);
 
-const fmt = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;
-const elapsed = computed(() => fmt(queueSeconds()));
-const estimate = computed(() => (props.queue?.estimatedQueueTime ? fmt(props.queue.estimatedQueueTime) : null));
+const elapsed = computed(() => clock(queueSeconds()));
+const estimate = computed(() => (props.queue?.estimatedQueueTime ? clock(props.queue.estimatedQueueTime) : null));
+// Counted down on the phone; the queue's own snapshot only changes when League sends a new one.
+const penalty = computed(() => {
+  const kind = app.state?.penalty?.kind;
+  const left = penaltySecondsLeft();
+  if (kind && left > 0) return `${PENALTY_LABEL[kind]}: ${clock(left)} left`;
+  return props.queue && props.queue.penaltySeconds > 0 ? `Queue delay: ${clock(props.queue.penaltySeconds)} left` : null;
+});
 
 async function cancel() {
   busy.value = true;
@@ -25,13 +32,12 @@ async function cancel() {
       <p class="eyebrow">In queue{{ queueName ? ` · ${queueName}` : "" }}</p>
       <div class="timer mono" aria-live="off">{{ elapsed }}</div>
       <p class="sub" v-if="estimate">Estimated {{ estimate }}</p>
-      <p class="penalty" v-if="queue && queue.penaltySeconds > 0">
-        Queue delay: {{ fmt(queue.penaltySeconds) }} remaining
-      </p>
+      <p class="penalty mono" v-if="penalty">{{ penalty }}</p>
       <p class="penalty" v-for="err in queue?.errors ?? []" :key="err">{{ err }}</p>
       <p class="sub small">Keep this open. Your phone will buzz when a match is found.</p>
     </div>
     <ChatButton />
+    <AutoAcceptToggle />
     <div class="actions">
       <button class="btn btn-ghost" :disabled="busy" @click="cancel">Cancel queue</button>
     </div>

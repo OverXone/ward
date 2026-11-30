@@ -207,3 +207,67 @@ describe("store bench ownership", () => {
     expect(lcu.gets).not.toContain(GRID_PATH);
   });
 });
+
+describe("store queue delay", () => {
+  const dodging = (seconds: number) => ({
+    searchState: "Searching",
+    isCurrentlyInQueue: true,
+    errors: [{ errorType: "QUEUE_DODGER", penaltyTimeRemaining: seconds }],
+  });
+
+  async function inLobby(now: { t: number }) {
+    const store = new Store({ now: () => now.t });
+    store.setLcuStatus("connected");
+    store.attach(fakeHttp({ [URI.phase]: "Lobby" }).http);
+    await tick();
+    return store;
+  }
+
+  it("keeps a dodge timer seen while queued after the search is cancelled, and counts it down", async () => {
+    const now = { t: 1_000_000 };
+    const store = await inLobby(now);
+    store.handleEvent(event(URI.phase, "Matchmaking"));
+    store.handleEvent(event(URI.search, dodging(300)));
+    expect(store.state.penalty).toEqual({ kind: "dodge", secondsLeft: 300 });
+    now.t += 60_000;
+    store.handleEvent({ uri: URI.search, eventType: "Delete", data: null });
+    store.handleEvent(event(URI.phase, "Lobby"));
+    expect(store.state.penalty).toEqual({ kind: "dodge", secondsLeft: 240 });
+    now.t += 241_000;
+    store.handleEvent(event(URI.lobby, { members: [] }));
+    expect(store.state.penalty).toBeNull();
+  });
+
+  it("reads low priority from the lobby's search state, and ignores an answer that repeats the last one", async () => {
+    const now = { t: 1_000_000 };
+    const store = await inLobby(now);
+    const stale = { searchState: "Invalid", errors: [], lowPriorityData: { penaltyTimeRemaining: 120 } };
+    store.handleEvent(event(URI.searchState, stale));
+    expect(store.state.penalty).toEqual({ kind: "lowPriority", secondsLeft: 120 });
+    now.t += 30_000;
+    store.handleEvent(event(URI.searchState, stale)); // same leftover answer: still counts from the first one
+    expect(store.state.penalty?.secondsLeft).toBe(90);
+  });
+
+  it("ignores search answers outside the lobby and queue, and drops the delay once a match is found", async () => {
+    const now = { t: 1_000_000 };
+    const store = await inLobby(now);
+    store.handleEvent(event(URI.phase, "Matchmaking"));
+    store.handleEvent(event(URI.search, dodging(30)));
+    store.handleEvent(event(URI.phase, "ReadyCheck"));
+    expect(store.state.penalty).toBeNull();
+    store.handleEvent(event(URI.phase, "EndOfGame"));
+    store.handleEvent(event(URI.search, dodging(25)));
+    expect(store.state.penalty).toBeNull();
+  });
+
+  it("clears the delay when a search runs with no error", async () => {
+    const now = { t: 1_000_000 };
+    const store = await inLobby(now);
+    store.handleEvent(event(URI.phase, "Matchmaking"));
+    store.handleEvent(event(URI.search, dodging(5)));
+    expect(store.state.penalty).not.toBeNull();
+    store.handleEvent(event(URI.search, { searchState: "Searching", isCurrentlyInQueue: true, errors: [] }));
+    expect(store.state.penalty).toBeNull();
+  });
+});
