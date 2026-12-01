@@ -162,6 +162,11 @@ async function main() {
   check((await act("lobby/mode", { queueId: 420 })).status === 204, "back to Ranked Solo/Duo");
   await waitFor("ranked again", () => state?.lobby?.queueName === "Ranked Solo/Duo" && state.lobby.memberCount === 2);
 
+  // --- pre-picks: Ahri as pick, Yasuo as ban, for any role ---
+  check((await act("settings/prepicks", { role: "ANY", picks: [103], pickBans: [[]], bans: [103] })).status === 400, "pre-pick can't also be a pre-ban");
+  check((await act("settings/prepicks", { role: "ANY", picks: [103], pickBans: [[157]], bans: [] })).status === 204, "save pre-picks");
+  await waitFor("pre-picks shown", () => state?.prepicks?.ANY.picks.join() === "103" && state.prepicks.ANY.pickBans[0]?.join() === "157");
+
   check((await act("queue/cancel")).status === 409, "cancel queue refused while not queued");
   check((await act("queue/start")).status === 204, "start queue");
   await waitFor("Matchmaking", () => state?.phase === "Matchmaking" && state.queue);
@@ -188,14 +193,16 @@ async function main() {
 
   // --- planning: intent ---
   check(state!.champSelect!.phase === "PLANNING" && state!.champSelect!.canHoverIntent, "planning phase allows intent");
+  await waitFor("pre-pick intent", () => state?.champSelect?.myTeam.find((p) => p.isMe)?.pickIntentId === 103);
+  check(true, "pre-pick set as my pick intent without the phone");
   check((await act("champ-select/hover", { championId: 103 })).status === 204, "declare intent (Ahri)");
-  await waitFor("intent shown", () => state?.champSelect?.myTeam.find((p) => p.isMe)?.pickIntentId === 103);
   check((await act("champ-select/lock")).status === 409, "can't lock during planning");
 
   // --- ban ---
   await waitFor("my ban turn", () => state?.champSelect?.myTurn?.type === "ban", 20_000);
+  await waitFor("pre-ban hovered", () => state?.champSelect?.myTurn?.championId === 157);
+  check(true, "my pre-pick's ban hovered on my ban turn (not locked)");
   check((await act("champ-select/hover", { championId: 999 })).status === 400, "non-existent champion rejected");
-  check((await act("champ-select/lock")).status === 409, "lock without hover refused");
   check((await act("champ-select/hover", { championId: 157 })).status === 204, "hover ban (Yasuo)");
   await waitFor("ban hovered", () => state?.champSelect?.myTurn?.championId === 157);
   check((await act("champ-select/lock")).status === 204, "lock ban");

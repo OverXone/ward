@@ -92,6 +92,34 @@ describe("deriveLobby roles and mode", () => {
   });
 });
 
+describe("deriveLobby party issues", () => {
+  const flex = (firsts: string[], mine: string, codes: string[] = []) =>
+    deriveLobby(
+      {
+        canStartActivity: true,
+        localMember: { isLeader: true, firstPositionPreference: mine },
+        gameConfig: { queueId: 440, showPositionSelector: true },
+        members: firsts.map((f) => ({ firstPositionPreference: f })),
+        restrictions: codes.map((restrictionCode) => ({ restrictionCode })),
+      },
+      "Ranked Flex",
+    )?.partyIssue;
+
+  it("names a first role two players share (live Flex lobby, 2026-12-01)", () => {
+    expect(flex(["FILL", "JUNGLE", "JUNGLE"], "JUNGLE", ["QPPartyPositionCoverageRestriction"])).toMatch(/You and a teammate both have Jungle/);
+    expect(flex(["MIDDLE", "UTILITY", "UTILITY"], "MIDDLE")).toMatch(/Two teammates both have Support/);
+  });
+
+  it("lets Fill and unchosen roles repeat", () => {
+    expect(flex(["FILL", "FILL", "UNSELECTED", "UNSELECTED", "TOP"], "TOP")).toBeNull();
+  });
+
+  it("still blocks on League's restriction when the roles look fine", () => {
+    expect(flex(["TOP", "JUNGLE"], "TOP", ["QPPartyPositionCoverageRestriction"])).toMatch(/don't fit together/);
+    expect(flex(["TOP", "JUNGLE"], "TOP", ["SomethingElse"])).toBeNull();
+  });
+});
+
 describe("lobby/mode", () => {
   const lobby = (extra: object = {}) => ({ localMember: { isLeader: true }, gameConfig: { queueId: 420 }, members: [{}, {}], ...extra });
   function modeLcu(phase: string, lobbyJson: object | null, extra: Record<string, Route> = {}) {

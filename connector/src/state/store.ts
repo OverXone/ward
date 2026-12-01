@@ -11,7 +11,8 @@ import { log } from "../log";
 import type { LcuEvent } from "../lcu/socket";
 import { Handles } from "../handles";
 import { Chat, CHAT_CONVERSATIONS, chatRoomFor, type ChatMember, type ChatRoom } from "../chat";
-import type { InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
+import type { InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
+import { emptyPrepicks } from "../prepicks";
 import { readPlayableChampions } from "../ownership";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
 import { LiveGameWatch, type LiveGameOptions } from "../live-game";
@@ -50,6 +51,8 @@ export interface RawLobby {
   gameConfig?: { queueId?: number; showPositionSelector?: boolean; showQuickPlaySlotSelection?: boolean };
   members?: unknown[];
   multiUserChatId?: unknown;
+  /** Party problems that stop the queue. League still says canStartActivity: true with these. */
+  restrictions?: { restrictionCode?: unknown }[];
 }
 
 const ROLE_SET: ReadonlySet<string> = new Set<Role>(["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", "FILL", "UNSELECTED"]);
@@ -144,7 +147,33 @@ export function deriveLobby(lobby: RawLobby | null, queueName: string | null): L
     showRoles: !!lobby.gameConfig?.showPositionSelector,
     roles: [roleOf(lobby.localMember?.firstPositionPreference), roleOf(lobby.localMember?.secondPositionPreference)],
     needsSlots: !!lobby.gameConfig?.showQuickPlaySlotSelection,
+    partyIssue: partyIssue(lobby),
   };
+}
+
+const ROLE_WORDS: Partial<Record<Role, string>> = { TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "Bot", UTILITY: "Support" };
+
+/**
+ * Live client, 2026-12-01 (Ranked Flex): two players with Jungle first gave the lobby restriction
+ * QPPartyPositionCoverageRestriction with canStartActivity still true; starting the queue then
+ * failed with GATEKEEPER_RESTRICTED and the PC said primary selections must be unique.
+ */
+export function partyIssue(lobby: RawLobby): string | null {
+  const codes = (Array.isArray(lobby.restrictions) ? lobby.restrictions : []).map((r) =>
+    typeof r?.restrictionCode === "string" ? r.restrictionCode : "",
+  );
+  const members = Array.isArray(lobby.members) ? lobby.members : [];
+  const firsts = members.map((m) => roleOf((m as { firstPositionPreference?: unknown } | null)?.firstPositionPreference));
+  const mine = roleOf(lobby.localMember?.firstPositionPreference);
+  const doubled = firsts.find((r, i) => ROLE_WORDS[r] && firsts.indexOf(r) !== i);
+  if (doubled) {
+    const role = ROLE_WORDS[doubled];
+    return doubled === mine
+      ? `You and a teammate both have ${role} as first role. One of you needs to change it.`
+      : `Two teammates both have ${role} as first role. One of them needs to change it.`;
+  }
+  if (codes.some((c) => /PartyPositionCoverage/.test(c))) return "Your party's roles don't fit together. Check the lobby on your PC.";
+  return null;
 }
 
 /** Whether League lets me switch this lobby's mode. Clients without allowedChangeActivity: the leader only. */
@@ -262,6 +291,7 @@ export class Store extends EventEmitter {
   private penaltyTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
   private autoAccept = false;
+  private prepicks: Prepicks = emptyPrepicks();
   state: PhoneState;
 
   constructor(opts: { liveGame?: LiveGameOptions; now?: () => number } = {}) {
@@ -274,6 +304,12 @@ export class Store extends EventEmitter {
   /** Shown on the phone (the setting itself lives in auto-accept.ts). */
   setAutoAccept(on: boolean): void {
     this.autoAccept = on;
+    this.recompute();
+  }
+
+  /** Shown on the phone (the lists themselves live in prepicks.ts). */
+  setPrepicks(prepicks: Prepicks): void {
+    this.prepicks = prepicks;
     this.recompute();
   }
 
@@ -619,6 +655,7 @@ export class Store extends EventEmitter {
       // derive() also runs from the constructor, before the fields above are set.
       penalty: connected && this.penalty ? this.penaltyView() : null,
       autoAccept: !!this.autoAccept,
+      prepicks: this.prepicks ?? emptyPrepicks(),
     };
   }
 

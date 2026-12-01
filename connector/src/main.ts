@@ -34,6 +34,7 @@ import { defaultDataDir, Devices, type Phone } from "./server/devices";
 import { createHttpServer, expectedHost } from "./server/http";
 import { isPrivateIPv4, lanCandidates } from "./server/net";
 import { attachPhoneSocket } from "./server/phone-ws";
+import { Prepicker } from "./prepicks";
 import { Tray } from "./tray";
 import {
   checkForUpdate,
@@ -274,6 +275,7 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     getLcu: () => manager.http,
     staticFiles: staticFiles(),
     setAutoAccept: (on) => autoAccept.set(on),
+    setPrepicks: (role, list) => prepicker.set(role, list),
   });
   const phoneSocket = attachPhoneSocket(server, { host: expectedHost({ host: lanHost, port: opts.port }), devices, limiter, store });
   const autoAccept = new AutoAccept({
@@ -281,6 +283,20 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     store,
     phonesOnline: () => phoneSocket.count(),
     accept: () => runAction("ready-check/accept", undefined, { http: manager.http }),
+  });
+  // The same checks as a hover from the phone.
+  const prepicker = new Prepicker({
+    file: path.join(defaultDataDir(), "prepicks.json"),
+    store,
+    hover: (championId) =>
+      runAction("champ-select/hover", { championId }, {
+        http: manager.http,
+        lists: () => store.championLists(),
+        playable: () => store.playableChampions(),
+        knownChampions: () => champions.list(),
+        loadout,
+        handles: store.handles,
+      }),
   });
 
   // Right after an update the previous Ward may still be letting go of the port.
@@ -339,6 +355,7 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
 
   const stop = () => {
     autoAccept.close();
+    prepicker.close();
     phoneSocket.close();
     manager.stop();
     server.close();
