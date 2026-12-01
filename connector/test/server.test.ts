@@ -31,6 +31,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
   let code = "";
   let ticket = "";
   const autoAccept: boolean[] = [];
+  const prepicks: unknown[] = [];
 
   beforeAll(async () => {
     // The Host check needs the port up front, so grab a free one first.
@@ -51,6 +52,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
       store,
       getLcu: () => null,
       setAutoAccept: (on) => void autoAccept.push(on),
+      setPrepicks: (role, list) => void prepicks.push({ role, ...list }),
       staticFiles: new Map([["/index.html", { contentType: "text/html", body: Buffer.from("<h1>ui</h1>"), immutable: false }]]),
     });
     await new Promise<void>((r) => server.listen(port, lanIp, () => r()));
@@ -131,6 +133,27 @@ describe.skipIf(!lanIp)("LAN server", () => {
     expect((await req(path, { method: "POST", headers, body: '{"on":true}' })).status).toBe(204);
     expect((await req(path, { method: "POST", headers, body: '{"on":false}' })).status).toBe(204);
     expect(autoAccept).toEqual([true, false]);
+  });
+
+  it("saves pre-picks for one role, with a strict body", async () => {
+    const headers = { ...auth(), "Content-Type": "application/json" };
+    const path = "/api/settings/prepicks";
+    const send = (body: unknown) => req(path, { method: "POST", headers, body: JSON.stringify(body) });
+    for (const bad of [
+      { role: "MID", picks: [], pickBans: [], bans: [] },
+      { role: "TOP", picks: [1, 2, 3, 4], pickBans: [[], [], [], []], bans: [] },
+      { role: "TOP", picks: [1, 1], pickBans: [[], []], bans: [] },
+      { role: "TOP", picks: [1], pickBans: [[]], bans: [1] },
+      { role: "TOP", picks: [1], pickBans: [[1]], bans: [] },
+      { role: "TOP", picks: [1], pickBans: [], bans: [] },
+      { role: "TOP", picks: ["1"], pickBans: [[]], bans: [] },
+      { role: "TOP", picks: [], pickBans: [], bans: [], extra: 1 },
+      { role: "TOP", picks: [], bans: [] },
+    ]) {
+      expect((await send(bad)).status).toBe(400);
+    }
+    expect((await send({ role: "TOP", picks: [86, 24], pickBans: [[122], []], bans: [157] })).status).toBe(204);
+    expect(prepicks).toEqual([{ role: "TOP", picks: [86, 24], pickBans: [[122], []], bans: [157] }]);
   });
 
   const json = { "Content-Type": "application/json" };

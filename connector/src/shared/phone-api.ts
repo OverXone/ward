@@ -47,6 +47,11 @@ export interface LobbyView {
   roles: [Role, Role];
   /** This mode needs champion and role slots (Quickplay, Swiftplay), which only the PC sets. */
   needsSlots: boolean;
+  /**
+   * Why League won't start the queue for this party even though it says it can (canStartActivity
+   * stays true): e.g. two players with the same first role. Null when there's no such problem.
+   */
+  partyIssue: string | null;
 }
 
 /** A game mode I could switch my lobby to (GET /api/queues). */
@@ -232,6 +237,8 @@ export interface PhoneState {
   penalty: PenaltyView | null;
   /** Ward accepts ready checks by itself while a phone is connected. */
   autoAccept: boolean;
+  /** My pre-picks and pre-bans per role (see prepicks.ts). */
+  prepicks: Prepicks;
 }
 
 export interface ChampionSummary {
@@ -250,3 +257,19 @@ export type ClientMessage = { type: "auth"; token: string };
 export interface ApiError {
   error: string;
 }
+
+/** Roles pre-picks are set for. ANY is used when champ select gives me no role (blind pick), and as a fallback. */
+export const PREPICK_ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", "ANY"] as const;
+export type PrepickRole = (typeof PREPICK_ROLES)[number];
+/** At most this many picks and bans per role; Ward tries them in order. */
+export const MAX_PREPICKS = 3;
+
+/** Champions Ward hovers for me in champ select, in order of preference. */
+export interface PrepickList {
+  picks: number[];
+  /** Bans for each pick (same order as picks): used when that pick is my intent on my ban turn. */
+  pickBans: number[][];
+  /** The role's own bans: used after a pick's bans, or when my intent isn't one of my picks. */
+  bans: number[];
+}
+export type Prepicks = Record<PrepickRole, PrepickList>;

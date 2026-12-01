@@ -127,6 +127,8 @@ async function call(http: LcuHttp, method: HttpMethod, path: string, body?: unkn
 const LCU_ERRORS: Record<string, string> = {
   // 2026-11-12: banning the champion a teammate had as their planned pick.
   BAN_LOCK_FAILED_TEAMMATE_HOVERING_CHAMPION: "A teammate wants to play that champion, so League won't let you ban it. Choose another.",
+  // 2026-12-01: starting the queue with a lobby restriction, e.g. two players with the same first role.
+  GATEKEEPER_RESTRICTED: "League won't start the queue for this party. Check the lobby on your PC.",
 };
 
 /**

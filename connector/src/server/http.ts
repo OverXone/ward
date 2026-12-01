@@ -16,6 +16,8 @@ import { addSecret, log } from "../log";
 import { bearerToken, type FailureLimiter, type Pairing } from "./auth";
 import { phoneName, type Devices, type Phone } from "./devices";
 import { isPrivateIPv4, normalizeRemote } from "./net";
+import { cleanPrepickList, isPrepickRole } from "../prepicks";
+import type { PrepickList, PrepickRole } from "../shared/phone-api";
 
 export interface ServerDeps {
   host: string;
@@ -32,6 +34,8 @@ export interface ServerDeps {
   staticFiles: StaticFiles;
   /** Turns auto-accept on or off (see auto-accept.ts). */
   setAutoAccept?: (on: boolean) => void;
+  /** Saves one role's pre-picks and pre-bans (see prepicks.ts). */
+  setPrepicks?: (role: PrepickRole, list: PrepickList) => void;
 }
 
 const MAX_BODY = 1024;
@@ -216,6 +220,19 @@ export function createRequestHandler(deps: ServerDeps) {
       if (keys.length !== 1 || keys[0] !== "on" || typeof body?.on !== "boolean") return sendError(res, 400, "on must be true or false");
       if (!deps.setAutoAccept) return sendError(res, 404, "not found");
       deps.setAutoAccept(body.on);
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/settings/prepicks") {
+      const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+      const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort().join(",") : "";
+      if (keys !== "bans,pickBans,picks,role" || !isPrepickRole(body?.role)) return sendError(res, 400, "Send role, picks, pickBans and bans");
+      const list = cleanPrepickList(body);
+      if (typeof list === "string") return sendError(res, 400, list);
+      if (!deps.setPrepicks) return sendError(res, 404, "not found");
+      deps.setPrepicks(body.role, list);
       res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;

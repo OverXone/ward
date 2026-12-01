@@ -5,6 +5,7 @@ import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
 import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
+import PrepickSheet from "../components/PrepickSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
 import { app, clock, PENALTY_LABEL, penaltySecondsLeft, run } from "../store";
 
@@ -12,6 +13,7 @@ const props = defineProps<{ lobby: LobbyView | null }>();
 const busy = ref(false);
 const inviting = ref(false);
 const choosingMode = ref(false);
+const prepicking = ref(false);
 
 const rolesMissing = computed(() => {
   const l = props.lobby;
@@ -30,6 +32,7 @@ const penalty = computed(() => {
 
 const blocker = computed(() => {
   if (!props.lobby) return "Loading lobby…";
+  if (props.lobby.partyIssue) return props.lobby.partyIssue;
   if (!props.lobby.isLeader) return rolesMissing.value ? "Pick your two roles. The party leader starts the queue." : "Only the party leader can start the queue.";
   if (props.lobby.canStartActivity) return null;
   if (rolesMissing.value) return "Pick your two roles first.";
@@ -61,12 +64,14 @@ async function startQueue() {
     <AutoAcceptToggle />
     <div class="tools">
       <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">Invite friends</button>
+      <button class="btn btn-ghost invite" @click="prepicking = true">Pre-picks</button>
     </div>
     <div class="actions">
       <p v-if="blocker" class="blocker">{{ blocker }}</p>
       <button class="btn btn-accept btn-huge" :disabled="!!blocker || busy" @click="startQueue">Find match</button>
     </div>
     <FriendsSheet v-if="inviting" @close="inviting = false" />
+    <PrepickSheet v-if="prepicking" :my-role="lobby?.roles[0] ?? null" @close="prepicking = false" />
     <ModeSheet v-if="choosingMode" :current-id="lobby?.queueId ?? null" :party-size="lobby?.memberCount ?? 1" @close="choosingMode = false" />
   </main>
 </template>

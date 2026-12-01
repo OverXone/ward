@@ -312,6 +312,7 @@ describe("friendlyLcuError", () => {
   });
   it("turns unknown codes into words", () => {
     expect(friendlyLcuError("Error response for POST /x/y: SOME_NEW_CODE")).toBe("League refused: some new code.");
+    expect(friendlyLcuError("Error response for POST /lol-lobby/v2/lobby/matchmaking/search: GATEKEEPER_RESTRICTED")).toMatch(/won't start the queue/);
   });
   it("keeps plain messages and handles none", () => {
     expect(friendlyLcuError("Something broke")).toBe("Something broke");
