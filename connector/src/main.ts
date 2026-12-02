@@ -52,6 +52,8 @@ const RELEASES_URL = "https://github.com/OverXone/ward/releases/latest";
 const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 /** After a phone pairs, the window waits this long (so the "paired" line can be read), then hides. */
 const HIDE_AFTER_PAIRING_MS = 2500;
+/** When a remembered phone connects while the window Ward opened at start is up, it hides after this. */
+const HIDE_AFTER_CONNECT_MS = 1500;
 
 const HELP = `Ward ${VERSION}: control the League client from your phone (same Wi-Fi).
 
@@ -177,6 +179,8 @@ interface ServerHooks {
   /** The last line of the banner: how to keep Ward running and how to quit. */
   footer: string;
   onPaired(): void;
+  /** A paired phone connected (its Ward page opened, or it reconnected by itself). */
+  onPhoneOnline(): void;
   onUpdateAvailable(version: string): void;
   /** After an update was put in place: start the new Ward (and exit). False if it can't. */
   restart(version: string): boolean;
@@ -277,7 +281,7 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     setAutoAccept: (on) => autoAccept.set(on),
     setPrepicks: (role, list) => prepicker.set(role, list),
   });
-  const phoneSocket = attachPhoneSocket(server, { host: expectedHost({ host: lanHost, port: opts.port }), devices, limiter, store });
+  const phoneSocket = attachPhoneSocket(server, { host: expectedHost({ host: lanHost, port: opts.port }), devices, limiter, store, onOnline: () => hooks.onPhoneOnline() });
   const autoAccept = new AutoAccept({
     file: path.join(defaultDataDir(), "settings.json"),
     store,
@@ -454,6 +458,7 @@ function runInConsole(opts: ServerOptions): void {
   const server = startServer(opts, {
     footer: 'Keep this window open while you play. Type "phones" to list phones, Ctrl+C to quit.',
     onPaired: () => {},
+    onPhoneOnline: () => {},
     onUpdateAvailable: () => {},
     restart: () => false, // run from source, Ward never updates itself
     quit: shutdown,
@@ -551,6 +556,9 @@ async function runApp(opts: ServerOptions): Promise<void> {
   };
 
   tray.show();
+  /** The window is up because Ward started (not because the user opened it), and nothing hid it yet. */
+  let shownAtStart = true;
+  let connectHide: NodeJS.Timeout | null = null;
   if (process.env[JUST_UPDATED_ENV]) log.info(`Ward updated to ${VERSION}.`);
   else if (opts.updates) {
     log.info("Checking for updates...");
@@ -577,8 +585,15 @@ async function runApp(opts: ServerOptions): Promise<void> {
   };
   const showWindow = () => {
     if (!tray.hasWindow) return void sendPairing();
+    shownAtStart = false; // the user asked for it: a phone connecting doesn't hide it
     sendPhones();
     tray.show();
+  };
+  const hideToTray = (text: string) => {
+    if (leaving || dying) return;
+    tray.hide();
+    toldAboutTray = true;
+    tray.notify("Ward is running in the tray", text);
   };
 
   let toldAboutTray = false;
@@ -588,12 +603,21 @@ async function runApp(opts: ServerOptions): Promise<void> {
       sendPhones();
       if (!tray.hasWindow) return;
       void sendPairing(); // the QR code on screen was used up
+      shownAtStart = false; // hidden below; the phone's first connection right after doesn't hide it again
       setTimeout(() => {
-        if (leaving || dying) return;
-        tray.hide();
-        toldAboutTray = true;
-        tray.notify("Ward is running in the tray", "Your phone is paired. Click the Ward icon to open the window again.");
+        hideToTray("Your phone is paired. Click the Ward icon to open the window again.");
       }, HIDE_AFTER_PAIRING_MS);
+    },
+    onPhoneOnline: () => {
+      // The window is only needed for the QR code: once a phone is connected, the window Ward
+      // opened by itself goes to the tray. One the user opened stays.
+      if (!tray.hasWindow || !shownAtStart || connectHide) return;
+      connectHide = setTimeout(() => {
+        connectHide = null;
+        if (!shownAtStart) return; // opened, closed or hidden by a pairing meanwhile
+        shownAtStart = false;
+        hideToTray("Your phone is connected. Click the Ward icon to open the window again.");
+      }, HIDE_AFTER_CONNECT_MS);
     },
     onUpdateAvailable: (version) => {
       tray.setUpdate(version);
@@ -620,6 +644,7 @@ async function runApp(opts: ServerOptions): Promise<void> {
   tray.on("quit", shutdown);
   tray.on("gone", shutdown);
   tray.on("closed", () => {
+    shownAtStart = false;
     if (dying) return shutdown();
     if (toldAboutTray) return;
     toldAboutTray = true;

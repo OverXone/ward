@@ -24,6 +24,8 @@ export interface PhoneSocketDeps {
   devices: Devices;
   limiter: FailureLimiter;
   store: Store;
+  /** A paired phone signed in on the socket (its page opened or reconnected). */
+  onOnline?: (phone: { id: string; name: string }) => void;
 }
 
 function reject(socket: Duplex, status: string): void {
@@ -79,6 +81,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): {
         deps.limiter.succeed(ip);
         clients.add(ws);
         send(ws, { type: "state", state: deps.store.state });
+        deps.onOnline?.(phone);
       } else {
         clearTimeout(timer);
         deps.limiter.fail(ip);
