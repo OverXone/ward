@@ -30,6 +30,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
   let host = "";
   let code = "";
   let ticket = "";
+  const online: string[] = [];
   const autoAccept: boolean[] = [];
   const prepicks: unknown[] = [];
 
@@ -56,7 +57,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
       staticFiles: new Map([["/index.html", { contentType: "text/html", body: Buffer.from("<h1>ui</h1>"), immutable: false }]]),
     });
     await new Promise<void>((r) => server.listen(port, lanIp, () => r()));
-    socket = attachPhoneSocket(server, { host, devices, limiter: new FailureLimiter(), store });
+    socket = attachPhoneSocket(server, { host, devices, limiter: new FailureLimiter(), store, onOnline: (p) => void online.push(p.name) });
     code = pairing.issue();
     ticket = pairing.issueTicket();
   });
@@ -218,6 +219,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
     ws.send(JSON.stringify({ type: "auth", token }));
     const msg = await new Promise<string>((r) => ws.once("message", (d) => r(d.toString())));
     expect(JSON.parse(msg)).toMatchObject({ type: "state", state: { lcu: "searching" } });
+    expect(online).toContain("test phone"); // Ward hides its start window to the tray on this
     ws.close();
   });
 
