@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { displayName, lang, t } from "../i18n";
 import { app, markChatSeen, run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 import ChampIcon from "./ChampIcon.vue";
@@ -9,7 +10,7 @@ const emit = defineEmits<{ close: [] }>();
 
 const MAX = 200; // the connector's limit (MAX_CHAT_TEXT)
 const chat = computed(() => app.state?.chat ?? null);
-const title = computed(() => (chat.value?.kind === "champSelect" ? "Team chat" : "Lobby chat"));
+const title = computed(() => (chat.value?.kind === "champSelect" ? t("teamChat") : t("lobbyChat")));
 const text = ref("");
 const sending = ref(false);
 const list = ref<HTMLElement | null>(null);
@@ -35,20 +36,20 @@ async function send() {
   sending.value = false;
 }
 
-const time = (ms: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+const time = (ms: number) => (ms ? new Date(ms).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" }) : "");
 </script>
 
 <template>
-  <BottomSheet :title="title" done-label="Close" @close="emit('close')">
+  <BottomSheet :title="title" :done-label="t('close')" @close="emit('close')">
     <div ref="list" class="messages" aria-live="polite">
-      <p v-if="!chat" class="note">This chat has closed.</p>
-      <p v-else-if="!chat.messages.length" class="note">{{ chat.ready ? "No messages yet." : "Joining the chat…" }}</p>
+      <p v-if="!chat" class="note">{{ t("chatClosed") }}</p>
+      <p v-else-if="!chat.messages.length" class="note">{{ chat.ready ? t("noMessagesYetDot") : t("joiningChat") }}</p>
       <template v-for="m in chat?.messages ?? []" :key="m.id">
-        <p v-if="m.kind !== 'message'" class="event">{{ m.from }} {{ m.kind === "joined" ? "joined the lobby" : "left the lobby" }}</p>
+        <p v-if="m.kind !== 'message'" class="event">{{ t(m.kind === "joined" ? "joinedLobby" : "leftLobby", { name: displayName(m.from) }) }}</p>
         <div v-else class="msg" :class="{ mine: m.isMe }">
           <ChampIcon v-if="m.championId" :id="m.championId" :size="28" class="who" />
           <div class="bubble">
-            <span v-if="!m.isMe" class="from">{{ m.from }}</span>
+            <span v-if="!m.isMe" class="from">{{ displayName(m.from) }}</span>
             <span class="text">{{ m.text }}</span>
             <span v-if="m.time" class="time">{{ time(m.time) }}</span>
           </div>
@@ -62,13 +63,13 @@ const time = (ms: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "
         enterkeyhint="send"
         autocomplete="off"
         autocapitalize="sentences"
-        placeholder="Write a message"
-        aria-label="Message"
+        :placeholder="t('writeMessage')"
+        :aria-label="t('message')"
         :disabled="!chat?.ready"
       />
-      <button class="btn btn-accept send" type="submit" :disabled="!canSend">{{ sending ? "…" : "Send" }}</button>
+      <button class="btn btn-accept send" type="submit" :disabled="!canSend">{{ sending ? "…" : t("send") }}</button>
     </form>
-    <p v-if="left < 30" class="count" :class="{ over: left < 0 }">{{ left < 0 ? `${-left} characters too long` : `${left} characters left` }}</p>
+    <p v-if="left < 30" class="count" :class="{ over: left < 0 }">{{ left < 0 ? t("charsTooLong", { n: -left }) : t("charsLeft", { n: left }) }}</p>
   </BottomSheet>
 </template>
 

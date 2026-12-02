@@ -10,6 +10,7 @@
  * never leave the connector.
  */
 
+import { PLACEHOLDER_NAMES, type FriendStatus } from "./shared/messages";
 import type { Handles } from "./handles";
 import type { LcuHttp } from "./lcu/http";
 import type { FriendOption } from "./shared/phone-api";
@@ -44,11 +45,11 @@ const puuidOf = (v: unknown) => (typeof v === "string" && PUUID.test(v) ? v : nu
  */
 export const friendKey = (f: RawFriend): string | number | null => puuidOf(f.puuid) ?? (isId(f.summonerId) ? f.summonerId : null);
 
-const GAME_STATUS: Record<string, string> = {
-  inQueue: "In queue",
-  championSelect: "In champ select",
-  inGame: "In game",
-  spectating: "Spectating",
+const GAME_STATUS: Record<string, FriendStatus> = {
+  inQueue: "inQueue",
+  championSelect: "inChampSelect",
+  inGame: "inGame",
+  spectating: "spectating",
 };
 
 /** Is this friend playing League right now (not offline, not on mobile, not in another Riot game)? */
@@ -79,12 +80,12 @@ export function deriveFriends(
     .filter((f) => f && friendKey(f) !== null && inLeague(f))
     .map((f) => {
       const key = friendKey(f)!;
-      const name = [f.gameName, f.name].find((n): n is string => typeof n === "string" && n.trim() !== "")?.trim().slice(0, 32) ?? "Friend";
+      const name = [f.gameName, f.name].find((n): n is string => typeof n === "string" && n.trim() !== "")?.trim().slice(0, 32) ?? PLACEHOLDER_NAMES.friend;
       const game = typeof f.lol?.gameStatus === "string" ? GAME_STATUS[f.lol.gameStatus] : undefined;
-      let status = game ?? (f.availability === "away" ? "Away" : "Online");
+      let status: FriendStatus = game ?? (f.availability === "away" ? "away" : "online");
       let canInvite = true;
-      if (has(members, f)) [status, canInvite] = ["In your lobby", false];
-      else if (has(invited, f)) [status, canInvite] = ["Invited", false];
+      if (has(members, f)) [status, canInvite] = ["inLobby", false];
+      else if (has(invited, f)) [status, canInvite] = ["invited", false];
       const rank = game ? 2 : f.availability === "away" ? 1 : 0;
       return { handle: handles.handle("friend", key), name, status, canInvite, rank };
     })

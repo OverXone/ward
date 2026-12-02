@@ -2,6 +2,7 @@
 import type { QueueOption } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import * as api from "../api";
+import { groupName, t, tMsg } from "../i18n";
 import { run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 
@@ -25,7 +26,7 @@ void (async () => {
 })();
 
 const groups = computed(() => {
-  const out: { name: string; queues: QueueOption[] }[] = [];
+  const out: { name: QueueOption["group"]; queues: QueueOption[] }[] = [];
   for (const q of queues.value ?? []) {
     const g = out.find((x) => x.name === q.group) ?? out[out.push({ name: q.group, queues: [] }) - 1]!;
     g.queues.push(q);
@@ -36,7 +37,7 @@ const groups = computed(() => {
 async function choose(q: QueueOption) {
   if (busy.value || !q.canPick) return;
   if (q.id === props.currentId) return emit("close");
-  if (props.partySize > 1 && !window.confirm(`Switch your party to ${q.name}?`)) return;
+  if (props.partySize > 1 && !window.confirm(t("switchPartyTo", { name: q.name }))) return;
   busy.value = q.id;
   const ok = await run("lobby/mode", { queueId: q.id });
   busy.value = null;
@@ -45,12 +46,12 @@ async function choose(q: QueueOption) {
 </script>
 
 <template>
-  <BottomSheet :title="currentId ? 'Change game mode' : 'Choose a game mode'" doneLabel="Cancel" @close="emit('close')">
+  <BottomSheet :title="currentId ? t('changeMode') : t('chooseMode')" :done-label="t('cancel')" @close="emit('close')">
     <p v-if="error" class="note">{{ error }}</p>
-    <p v-else-if="!queues" class="note">Loading game modes…</p>
-    <p v-else-if="!queues.length" class="note">League isn't offering any game modes right now.</p>
+    <p v-else-if="!queues" class="note">{{ t("loadingModes") }}</p>
+    <p v-else-if="!queues.length" class="note">{{ t("noModes") }}</p>
     <section v-for="g in groups" :key="g.name" class="group">
-      <h3 class="group-name">{{ g.name }}</h3>
+      <h3 class="group-name">{{ groupName(g.name) }}</h3>
       <button
         v-for="q in g.queues"
         :key="q.id"
@@ -61,9 +62,9 @@ async function choose(q: QueueOption) {
         @click="choose(q)"
       >
         <span class="name">{{ q.name }}</span>
-        <span v-if="q.id === currentId" class="tag">Current</span>
-        <span v-else-if="busy === q.id" class="tag">Switching…</span>
-        <span v-else-if="q.reason" class="reason">{{ q.reason }}</span>
+        <span v-if="q.id === currentId" class="tag">{{ t("current") }}</span>
+        <span v-else-if="busy === q.id" class="tag">{{ t("switching") }}</span>
+        <span v-else-if="q.reason" class="reason">{{ tMsg({ code: q.reason }) }}</span>
       </button>
     </section>
   </BottomSheet>

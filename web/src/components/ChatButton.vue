@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { displayName, t } from "../i18n";
 import { app, unreadChat } from "../store";
 import ChatSheet from "./ChatSheet.vue";
 
@@ -19,7 +20,7 @@ watch(chat, (c) => {
 });
 onBeforeUnmount(() => (app.chatOpen = false));
 
-const label = computed(() => (unread.value ? `Chat, ${unread.value} unread` : "Chat"));
+const label = computed(() => (unread.value ? t("chatUnread", { n: unread.value }) : t("chat")));
 </script>
 
 <template>
@@ -35,10 +36,10 @@ const label = computed(() => (unread.value ? `Chat, ${unread.value} unread` : "C
         />
       </svg>
       <span v-if="!compact" class="text">
-        <span class="name">{{ chat.kind === "champSelect" ? "Team chat" : "Lobby chat" }}</span>
+        <span class="name">{{ chat.kind === "champSelect" ? t("teamChat") : t("lobbyChat") }}</span>
         <span class="preview">
-          <template v-if="last">{{ last.from }}: {{ last.text }}</template>
-          <template v-else>No messages yet</template>
+          <template v-if="last">{{ displayName(last.from) }}: {{ last.text }}</template>
+          <template v-else>{{ t("noMessagesYet") }}</template>
         </span>
       </span>
       <span v-if="unread" class="badge">{{ unread > 9 ? "9+" : unread }}</span>

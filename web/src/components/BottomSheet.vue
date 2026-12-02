@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from "../i18n";
+
 /** A sheet that slides up from the bottom, with a backdrop that closes it and a Done button. */
 defineProps<{ title: string; doneLabel?: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -9,7 +11,7 @@ const emit = defineEmits<{ close: [] }>();
     <section class="sheet" role="dialog" aria-modal="true" :aria-label="title">
       <h2 class="sheet-title">{{ title }}</h2>
       <slot />
-      <button class="btn btn-ghost close" @click="emit('close')">{{ doneLabel ?? "Done" }}</button>
+      <button class="btn btn-ghost close" @click="emit('close')">{{ doneLabel ?? t("done") }}</button>
     </section>
   </div>
 </template>

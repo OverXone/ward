@@ -7,7 +7,8 @@ import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
 import PrepickSheet from "../components/PrepickSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
-import { app, clock, PENALTY_LABEL, penaltySecondsLeft, run } from "../store";
+import { t, tMsg } from "../i18n";
+import { app, clock, penaltyLabel, penaltySecondsLeft, run } from "../store";
 
 const props = defineProps<{ lobby: LobbyView | null }>();
 const busy = ref(false);
@@ -27,17 +28,17 @@ const rolesMissing = computed(() => {
 const penalty = computed(() => {
   const kind = app.state?.penalty?.kind;
   const left = penaltySecondsLeft();
-  return kind && left > 0 ? `${PENALTY_LABEL[kind]}: ${clock(left)} left` : null;
+  return kind && left > 0 ? t("penaltyLeft", { label: penaltyLabel(kind), time: clock(left) }) : null;
 });
 
 const blocker = computed(() => {
-  if (!props.lobby) return "Loading lobby…";
-  if (props.lobby.partyIssue) return props.lobby.partyIssue;
-  if (!props.lobby.isLeader) return rolesMissing.value ? "Pick your two roles. The party leader starts the queue." : "Only the party leader can start the queue.";
+  if (!props.lobby) return t("loadingLobby");
+  if (props.lobby.partyIssue) return tMsg(props.lobby.partyIssue);
+  if (!props.lobby.isLeader) return rolesMissing.value ? t("pickRolesLeaderStarts") : t("onlyLeaderStarts");
   if (props.lobby.canStartActivity) return null;
-  if (rolesMissing.value) return "Pick your two roles first.";
-  if (props.lobby.needsSlots) return "This mode needs your champion picks. Set them on your PC.";
-  return "Can't start yet. Check the lobby on your PC.";
+  if (rolesMissing.value) return t("pickRolesFirst");
+  if (props.lobby.needsSlots) return t("needsSlots");
+  return t("cantStartYet");
 });
 
 async function startQueue() {
@@ -50,25 +51,25 @@ async function startQueue() {
 <template>
   <main class="screen">
     <div class="center">
-      <p class="eyebrow">Lobby</p>
-      <button v-if="lobby?.canChangeMode" class="mode" aria-label="Change game mode" @click="choosingMode = true">
-        <span class="title">{{ lobby.queueName ?? "Lobby" }}</span>
-        <span class="change">Change mode</span>
+      <p class="eyebrow">{{ t("lobby") }}</p>
+      <button v-if="lobby?.canChangeMode" class="mode" :aria-label="t('changeMode')" @click="choosingMode = true">
+        <span class="title">{{ lobby.queueName ?? t("lobby") }}</span>
+        <span class="change">{{ t("changeModeShort") }}</span>
       </button>
-      <h1 v-else class="title">{{ lobby?.queueName ?? "Lobby" }}</h1>
-      <p class="sub" v-if="lobby">{{ lobby.memberCount }} {{ lobby.memberCount === 1 ? "player" : "players" }} in party</p>
+      <h1 v-else class="title">{{ lobby?.queueName ?? t("lobby") }}</h1>
+      <p class="sub" v-if="lobby">{{ t("playersInParty", { n: lobby.memberCount }) }}</p>
       <p class="penalty mono" v-if="penalty" role="status">{{ penalty }}</p>
     </div>
     <RolePicker v-if="lobby?.showRoles" :roles="lobby.roles" />
     <ChatButton />
     <AutoAcceptToggle />
     <div class="tools">
-      <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">Invite friends</button>
-      <button class="btn btn-ghost invite" @click="prepicking = true">Pre-picks</button>
+      <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">{{ t("inviteFriends") }}</button>
+      <button class="btn btn-ghost invite" @click="prepicking = true">{{ t("prepicks") }}</button>
     </div>
     <div class="actions">
       <p v-if="blocker" class="blocker">{{ blocker }}</p>
-      <button class="btn btn-accept btn-huge" :disabled="!!blocker || busy" @click="startQueue">Find match</button>
+      <button class="btn btn-accept btn-huge" :disabled="!!blocker || busy" @click="startQueue">{{ t("findMatch") }}</button>
     </div>
     <FriendsSheet v-if="inviting" @close="inviting = false" />
     <PrepickSheet v-if="prepicking" :my-role="lobby?.roles[0] ?? null" @close="prepicking = false" />

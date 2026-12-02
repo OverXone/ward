@@ -13,6 +13,7 @@ import { friendKey, readFriends } from "./friends";
 import { HANDLE_RE, type HandleKind, type Handles } from "./handles";
 import { lcuErrorMessage, type HttpMethod, type LcuHttp } from "./lcu/http";
 import { listQueues } from "./queues";
+import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
 import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
 import {
   bannedChampions,
@@ -30,12 +31,20 @@ import { log } from "./log";
 import { benchAllowed } from "./ownership";
 import { canChangeMode, championIds, URI, type RawLobby } from "./state/store";
 
+/**
+ * A refused action. Carries a message code the phone translates; `{ text }` is for answers only a
+ * broken or hand-made request gets, which stay English.
+ */
 export class ActionError extends Error {
+  readonly msg: Msg | null;
   constructor(
     readonly status: number,
-    message: string,
+    what: MsgCode | Msg | { text: string },
+    params?: MsgParams,
   ) {
-    super(message);
+    const msg = typeof what === "string" ? { code: what, ...(params ? { params } : {}) } : "code" in what ? what : null;
+    super(msg ? english(msg) : (what as { text: string }).text);
+    this.msg = msg;
   }
 }
 
@@ -69,20 +78,20 @@ const MY_SELECTION = "/lol-champ-select/v1/session/my-selection";
 function positiveInt(input: Input, key: string): number {
   const v = input[key];
   if (typeof v !== "number" || !Number.isInteger(v) || v <= 0 || v > 100_000_000) {
-    throw new ActionError(400, `${key} must be a positive integer`);
+    throw new ActionError(400, { text: `${key} must be a positive integer` });
   }
   return v;
 }
 
 function spellsFrom(input: Input): [number, number] {
   const spells: [number, number] = [positiveInt(input, "spell1Id"), positiveInt(input, "spell2Id")];
-  if (spells[0] === spells[1]) throw new ActionError(400, "Pick two different spells");
+  if (spells[0] === spells[1]) throw new ActionError(400, "spellsSame");
   return spells;
 }
 
 async function assertInChampSelect(http: LcuHttp): Promise<void> {
   const s = await getSession(http);
-  if (s.isSpectating) throw new ActionError(409, "You're spectating this champion select");
+  if (s.isSpectating) throw new ActionError(409, "spectating");
 }
 
 type Input = Record<string, unknown>;
@@ -100,16 +109,16 @@ interface ActionDef {
 function championIdFrom(input: Input): number {
   const v = input.championId;
   if (typeof v !== "number" || !Number.isInteger(v) || v <= 0 || v > 1_000_000) {
-    throw new ActionError(400, "championId must be a positive integer");
+    throw new ActionError(400, { text: "championId must be a positive integer" });
   }
   return v;
 }
 
 export function parseInput(body: unknown, keys: readonly string[]): Input {
   if (body === undefined || body === null) return {};
-  if (typeof body !== "object" || Array.isArray(body)) throw new ActionError(400, "body must be a JSON object");
+  if (typeof body !== "object" || Array.isArray(body)) throw new ActionError(400, { text: "body must be a JSON object" });
   for (const k of Object.keys(body)) {
-    if (!keys.includes(k)) throw new ActionError(400, `unexpected field "${k}"`);
+    if (!keys.includes(k)) throw new ActionError(400, { text: `unexpected field "${k}"` });
   }
   return body as Input;
 }
@@ -120,31 +129,31 @@ async function call(http: LcuHttp, method: HttpMethod, path: string, body?: unkn
   const res = await http.request(method, path, body);
   if (res.status >= 200 && res.status < 300) return res.status;
   if (res.status === 404 && method !== "GET") return 404;
-  throw new ActionError(502, friendlyLcuError(lcuErrorMessage(res.body)) ?? `League client refused (${res.status})`);
+  throw new ActionError(502, friendlyLcuError(lcuErrorMessage(res.body)) ?? { code: "lcuStatus", params: { status: res.status } });
 }
 
 /** League error codes seen on a live client, in words a player understands. */
-const LCU_ERRORS: Record<string, string> = {
+const LCU_ERRORS: Record<string, MsgCode> = {
   // 2026-11-12: banning the champion a teammate had as their planned pick.
-  BAN_LOCK_FAILED_TEAMMATE_HOVERING_CHAMPION: "A teammate wants to play that champion, so League won't let you ban it. Choose another.",
+  BAN_LOCK_FAILED_TEAMMATE_HOVERING_CHAMPION: "banTeammateHovering",
   // 2026-12-01: starting the queue with a lobby restriction, e.g. two players with the same first role.
-  GATEKEEPER_RESTRICTED: "League won't start the queue for this party. Check the lobby on your PC.",
+  GATEKEEPER_RESTRICTED: "gatekeeperRestricted",
 };
 
 /**
  * Turns "Error response for PATCH /lol-.../actions/8: SOME_CODE" into a short sentence for the
  * phone: known codes get a plain explanation, others become words, and the endpoint path is dropped.
  */
-export function friendlyLcuError(message: string | null): string | null {
+export function friendlyLcuError(message: string | null): Msg | { text: string } | null {
   if (!message) return null;
   const text = message.replace(/^Error response for [A-Z]+ \S+?:\s*/, "").trim();
   const known = LCU_ERRORS[text];
-  if (known) return known;
+  if (known) return { code: known };
   if (/^[A-Z][A-Z0-9_]{3,}$/.test(text)) {
     const words = text.toLowerCase().replace(/_/g, " ");
-    return `League refused: ${words}.`;
+    return { code: "lcuRefused", params: { words } };
   }
-  return text || null;
+  return text ? { text } : null;
 }
 
 async function getPhase(http: LcuHttp): Promise<string | null> {
@@ -153,7 +162,7 @@ async function getPhase(http: LcuHttp): Promise<string | null> {
 
 async function getSession(http: LcuHttp): Promise<LcuSession> {
   const s = await http.getOrNull<LcuSession>(URI.session);
-  if (!s || !Array.isArray(s.actions)) throw new ActionError(409, "Not in champion select");
+  if (!s || !Array.isArray(s.actions)) throw new ActionError(409, "notInChampSelect");
   return s;
 }
 
@@ -183,12 +192,12 @@ function noteFallback(type: string): void {
 async function assertAllowed(http: LcuHttp, ctx: ActionContext, action: LcuAction, championId: number, session?: LcuSession): Promise<void> {
   // League's pickable list doesn't drop banned champions (live draft, 2026-11-14), so say why here.
   if (action.type === "pick" && session) {
-    if (bannedChampions(session).includes(championId)) throw new ActionError(400, "That champion is banned");
-    if (lockedChampions(session).includes(championId)) throw new ActionError(400, "Someone already picked that champion");
+    if (bannedChampions(session).includes(championId)) throw new ActionError(400, "championBanned");
+    if (lockedChampions(session).includes(championId)) throw new ActionError(400, "championTaken");
   }
   const allowed = await allowedChampions(http, ctx, action.type, session);
   if (!allowed.has(championId)) {
-    throw new ActionError(400, action.type === "ban" ? "That champion can't be banned" : "That champion isn't pickable");
+    throw new ActionError(400, action.type === "ban" ? "cantBan" : "notPickable");
   }
 }
 
@@ -204,7 +213,7 @@ export async function waitCompleted(http: LcuHttp, actionId: number, tries = 8, 
 }
 
 const actionPath = (id: number) => {
-  if (!Number.isInteger(id) || id < 0) throw new ActionError(500, "invalid action id from client");
+  if (!Number.isInteger(id) || id < 0) throw new ActionError(500, { text: "invalid action id from client" });
   return `/lol-champ-select/v1/session/actions/${id}`;
 };
 
@@ -219,14 +228,14 @@ function invitationAction(verb: "accept" | "decline"): ActionDef {
     validate: (input) => void handleFrom(input, "invitation"),
     async run(input, http, ctx) {
       const id = resolveHandle(ctx, "invite", handleFrom(input, "invitation"));
-      if (typeof id !== "string" || !INVITATION_ID.test(id)) throw new ActionError(500, "invalid invitation id from client");
+      if (typeof id !== "string" || !INVITATION_ID.test(id)) throw new ActionError(500, { text: "invalid invitation id from client" });
       const list = await http.getOrNull<{ invitationId?: unknown; state?: unknown; canAcceptInvitation?: unknown }[]>(INVITATIONS);
       const inv = Array.isArray(list) ? list.find((i) => i?.invitationId === id) : undefined;
       if (!inv || inv.state !== "Pending") throw new ActionError(409, HANDLE_GONE.invite);
       if (verb === "accept") {
         const phase = (await getPhase(http)) ?? "";
-        if (phase === "ChampSelect" || IN_GAME.has(phase)) throw new ActionError(409, "Finish your champion select or game first");
-        if (inv.canAcceptInvitation === false) throw new ActionError(409, "League won't let you join that lobby right now");
+        if (phase === "ChampSelect" || IN_GAME.has(phase)) throw new ActionError(409, "finishGameFirst");
+        if (inv.canAcceptInvitation === false) throw new ActionError(409, "cantJoinLobby");
       }
       if ((await call(http, "POST", `${INVITATIONS}/${id}/${verb}`)) === 404) throw new ActionError(409, HANDLE_GONE.invite);
     },
@@ -238,10 +247,10 @@ function invitationAction(verb: "accept" | "decline"): ActionDef {
 function swapInput(input: Input): { kind: SwapKind; cellId: number } {
   const { kind, cellId } = input;
   if (typeof kind !== "string" || !SWAP_KINDS.includes(kind as SwapKind)) {
-    throw new ActionError(400, `kind must be one of ${SWAP_KINDS.join(", ")}`);
+    throw new ActionError(400, { text: `kind must be one of ${SWAP_KINDS.join(", ")}` });
   }
   if (typeof cellId !== "number" || !Number.isInteger(cellId) || cellId < 0 || cellId > 99) {
-    throw new ActionError(400, "cellId must be a small non-negative integer");
+    throw new ActionError(400, { text: "cellId must be a small non-negative integer" });
   }
   return { kind: kind as SwapKind, cellId };
 }
@@ -258,11 +267,11 @@ const SWAP_PATHS: Record<SwapKind, readonly string[]> = {
 
 type SwapVerb = "accept" | "decline" | "request" | "cancel";
 /** The state the swap must be in for each verb, and what to say when it isn't. */
-const SWAP_NEEDS: Record<SwapVerb, { state: string; error: string }> = {
-  accept: { state: "RECEIVED", error: "That swap request isn't open anymore" },
-  decline: { state: "RECEIVED", error: "That swap request isn't open anymore" },
-  request: { state: "AVAILABLE", error: "That swap isn't available right now" },
-  cancel: { state: "SENT", error: "There's no swap request to cancel" },
+const SWAP_NEEDS: Record<SwapVerb, { state: string; error: MsgCode }> = {
+  accept: { state: "RECEIVED", error: "swapNotOpen" },
+  decline: { state: "RECEIVED", error: "swapNotOpen" },
+  request: { state: "AVAILABLE", error: "swapUnavailable" },
+  cancel: { state: "SENT", error: "noSwapToCancel" },
 };
 
 function swapAction(verb: SwapVerb): ActionDef {
@@ -277,13 +286,13 @@ function swapAction(verb: SwapVerb): ActionDef {
       const need = SWAP_NEEDS[verb];
       if (!swap || swap.state !== need.state) throw new ActionError(409, need.error);
       if (verb === "request" && kind === "pickOrder" && !pickOrderSwapPossible(session, cellId)) {
-        throw new ActionError(409, "One of you has already picked, so there's no pick order to swap");
+        throw new ActionError(409, "pickOrderPicked");
       }
-      if (!Number.isInteger(swap.id) || swap.id < 0) throw new ActionError(500, "invalid swap id from client");
+      if (!Number.isInteger(swap.id) || swap.id < 0) throw new ActionError(500, { text: "invalid swap id from client" });
       for (const base of SWAP_PATHS[kind]) {
         if ((await call(http, "POST", `${base}/${swap.id}/${verb}`)) !== 404) return;
       }
-      throw new ActionError(502, "This League client doesn't support that swap from here. Use your PC.");
+      throw new ActionError(502, "swapUnsupported");
     },
   };
 }
@@ -293,29 +302,29 @@ function swapAction(verb: SwapVerb): ActionDef {
 /** The message the phone wants to send, as one line of plain text. */
 function chatText(input: Input): string {
   const v = input.text;
-  if (typeof v !== "string") throw new ActionError(400, "text must be a string");
+  if (typeof v !== "string") throw new ActionError(400, { text: "text must be a string" });
   const text = cleanText(v, MAX_CHAT_TEXT + 1);
-  if (!text) throw new ActionError(400, "Write something first");
-  if ([...text].length > MAX_CHAT_TEXT) throw new ActionError(400, `Messages can be up to ${MAX_CHAT_TEXT} characters`);
+  if (!text) throw new ActionError(400, "chatEmpty");
+  if ([...text].length > MAX_CHAT_TEXT) throw new ActionError(400, "chatTooLong", { max: MAX_CHAT_TEXT });
   return text;
 }
 
 // ---------- handles (invitations, friends) ----------
 
-const HANDLE_GONE: Record<HandleKind, string> = {
-  invite: "That invitation isn't open anymore",
-  friend: "That friend isn't on your list anymore",
+const HANDLE_GONE: Record<HandleKind, MsgCode> = {
+  invite: "inviteGone",
+  friend: "friendGone",
 };
 
 function handleFrom(input: Input, key: string): string {
   const v = input[key];
-  if (typeof v !== "string" || !HANDLE_RE.test(v)) throw new ActionError(400, `${key} must be a handle from the connector`);
+  if (typeof v !== "string" || !HANDLE_RE.test(v)) throw new ActionError(400, { text: `${key} must be a handle from the connector` });
   return v;
 }
 
 /** The League object behind a handle the phone sent. Every caller re-checks it against a fresh list. */
 function resolveHandle(ctx: ActionContext, kind: HandleKind, handle: string): string | number {
-  if (!ctx.handles) throw new ActionError(500, "connector misconfigured (no handles)");
+  if (!ctx.handles) throw new ActionError(500, { text: "connector misconfigured (no handles)" });
   const key = ctx.handles.resolve(kind, handle);
   if (key === null) throw new ActionError(409, HANDLE_GONE[kind]);
   return key;
@@ -332,13 +341,13 @@ const ROLE_PATH = "/lol-lobby/v2/lobby/members/localMember/position-preferences"
 function rolesFrom(input: Input): [Role, Role] {
   const { first, second } = input;
   const ok = (v: unknown): v is Role => typeof v === "string" && (PICKABLE_ROLES as readonly string[]).includes(v);
-  if (!ok(first)) throw new ActionError(400, `first must be one of ${PICKABLE_ROLES.join(", ")}`);
+  if (!ok(first)) throw new ActionError(400, { text: `first must be one of ${PICKABLE_ROLES.join(", ")}` });
   if (first === "FILL") {
-    if (second !== undefined && second !== "UNSELECTED") throw new ActionError(400, "Fill takes no second role");
+    if (second !== undefined && second !== "UNSELECTED") throw new ActionError(400, { text: "Fill takes no second role" });
     return ["FILL", "UNSELECTED"];
   }
-  if (second !== "UNSELECTED" && !ok(second)) throw new ActionError(400, `second must be one of ${PICKABLE_ROLES.join(", ")} or UNSELECTED`);
-  if (second === first) throw new ActionError(400, "Pick two different roles");
+  if (second !== "UNSELECTED" && !ok(second)) throw new ActionError(400, { text: `second must be one of ${PICKABLE_ROLES.join(", ")} or UNSELECTED` });
+  if (second === first) throw new ActionError(400, "rolesSame");
   return [first, second];
 }
 
@@ -351,7 +360,7 @@ const ACTIONS = {
     keys: [],
     async run(_input, http) {
       const rc = await http.getOrNull<{ state?: string }>(URI.readyCheck);
-      if (rc?.state !== "InProgress") throw new ActionError(409, "No ready check in progress");
+      if (rc?.state !== "InProgress") throw new ActionError(409, "noReadyCheck");
       await call(http, "POST", "/lol-matchmaking/v1/ready-check/accept");
     },
   },
@@ -359,24 +368,24 @@ const ACTIONS = {
     keys: [],
     async run(_input, http) {
       const rc = await http.getOrNull<{ state?: string }>(URI.readyCheck);
-      if (rc?.state !== "InProgress") throw new ActionError(409, "No ready check in progress");
+      if (rc?.state !== "InProgress") throw new ActionError(409, "noReadyCheck");
       await call(http, "POST", "/lol-matchmaking/v1/ready-check/decline");
     },
   },
   "queue/start": {
     keys: [],
     async run(_input, http) {
-      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "Not in a lobby");
+      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "notInLobby");
       const status = await call(http, "POST", "/lol-lobby/v2/lobby/matchmaking/search");
-      if (status === 404) throw new ActionError(502, "League client has no matchmaking endpoint (404)");
+      if (status === 404) throw new ActionError(502, "noMatchmaking");
     },
   },
   "queue/cancel": {
     keys: [],
     async run(_input, http) {
-      if ((await getPhase(http)) !== "Matchmaking") throw new ActionError(409, "Not in queue");
+      if ((await getPhase(http)) !== "Matchmaking") throw new ActionError(409, "notInQueue");
       const status = await call(http, "DELETE", "/lol-lobby/v2/lobby/matchmaking/search");
-      if (status === 404) throw new ActionError(502, "League client has no matchmaking endpoint (404)");
+      if (status === 404) throw new ActionError(502, "noMatchmaking");
     },
   },
   "champ-select/hover": {
@@ -386,10 +395,10 @@ const ACTIONS = {
       const championId = championIdFrom(input);
       const session = await getSession(http);
       const target = findHoverTarget(session);
-      if (!target) throw new ActionError(409, "Nothing to pick or ban right now");
+      if (!target) throw new ActionError(409, "nothingToDo");
       await assertAllowed(http, ctx, target, championId, session);
       const status = await call(http, "PATCH", actionPath(target.id), { championId });
-      if (status === 404) throw new ActionError(409, "That action no longer exists");
+      if (status === 404) throw new ActionError(409, "actionGone");
     },
   },
   "champ-select/lock": {
@@ -397,8 +406,8 @@ const ACTIONS = {
     async run(_input, http, ctx) {
       const session = await getSession(http);
       const action = findMyActiveAction(session);
-      if (!action) throw new ActionError(409, "It's not your turn");
-      if (!(action.championId > 0)) throw new ActionError(409, "Select a champion first");
+      if (!action) throw new ActionError(409, "notYourTurn");
+      if (!(action.championId > 0)) throw new ActionError(409, "selectFirst");
       const championId = action.championId;
       await assertAllowed(http, ctx, action, championId, session);
       const path = actionPath(action.id);
@@ -407,13 +416,13 @@ const ACTIONS = {
       // while PATCH { championId, completed: true } (what Mimic does) worked. So PATCH first, then
       // check the session really changed; POST /complete is only the fallback.
       const status = await call(http, "PATCH", path, { championId, completed: true });
-      if (status === 404) throw new ActionError(409, "That action no longer exists");
+      if (status === 404) throw new ActionError(409, "actionGone");
       if (await waitCompleted(http, action.id)) return;
       log.warn("Lock-in: PATCH {completed:true} didn't lock; trying POST /complete");
 
       const fallback = await call(http, "POST", `${path}/complete`);
       if (fallback !== 404 && (await waitCompleted(http, action.id))) return;
-      throw new ActionError(502, "League didn't accept the lock-in. Lock in on your PC.");
+      throw new ActionError(502, "lockFailed");
     },
   },
   "champ-select/spells": {
@@ -422,17 +431,17 @@ const ACTIONS = {
     async run(input, http, ctx) {
       const [spell1Id, spell2Id] = spellsFrom(input);
       const session = await getSession(http);
-      if (session.isSpectating) throw new ActionError(409, "You're spectating this champion select");
+      if (session.isSpectating) throw new ActionError(409, "spectating");
       const me = session.myTeam?.find((m) => m.cellId === session.localPlayerCellId);
       const jungle = typeof me?.assignedPosition === "string" && me.assignedPosition.toLowerCase() === "jungle";
       if (jungle && spell1Id !== SMITE_SPELL_ID && spell2Id !== SMITE_SPELL_ID) {
-        throw new ActionError(400, "Junglers have to take Smite");
+        throw new ActionError(400, "smiteRequired");
       }
       const available = await ctx.loadout?.availableSpells();
-      if (!available?.length) throw new ActionError(503, "Couldn't read your summoner spells from League");
+      if (!available?.length) throw new ActionError(503, "spellsUnreadable");
       const ids = new Set(available.map((s) => s.id));
-      if (!ids.has(spell1Id) || !ids.has(spell2Id)) throw new ActionError(400, "That spell isn't available in this game");
-      if ((await call(http, "PATCH", MY_SELECTION, { spell1Id, spell2Id })) === 404) throw new ActionError(409, "Not in champion select");
+      if (!ids.has(spell1Id) || !ids.has(spell2Id)) throw new ActionError(400, "spellUnavailable");
+      if ((await call(http, "PATCH", MY_SELECTION, { spell1Id, spell2Id })) === 404) throw new ActionError(409, "notInChampSelect");
     },
   },
   "champ-select/skin": {
@@ -442,8 +451,8 @@ const ACTIONS = {
       const skinId = positiveInt(input, "skinId");
       await assertInChampSelect(http);
       const ids = await ctx.loadout?.selectableSkinIds();
-      if (!ids?.has(skinId)) throw new ActionError(400, "You can't use that skin right now");
-      if ((await call(http, "PATCH", MY_SELECTION, { selectedSkinId: skinId })) === 404) throw new ActionError(409, "Not in champion select");
+      if (!ids?.has(skinId)) throw new ActionError(400, "skinUnavailable");
+      if ((await call(http, "PATCH", MY_SELECTION, { selectedSkinId: skinId })) === 404) throw new ActionError(409, "notInChampSelect");
     },
   },
   "champ-select/bench": {
@@ -452,15 +461,15 @@ const ACTIONS = {
     async run(input, http, ctx) {
       const championId = championIdFrom(input);
       const session = await getSession(http);
-      if (session.isSpectating) throw new ActionError(409, "You're spectating this champion select");
+      if (session.isSpectating) throw new ActionError(409, "spectating");
       const bench = benchChampions(session);
-      if (!bench) throw new ActionError(409, "This mode has no bench");
-      if (!bench.includes(championId)) throw new ActionError(409, "That champion isn't on the bench anymore");
+      if (!bench) throw new ActionError(409, "noBench");
+      if (!bench.includes(championId)) throw new ActionError(409, "notOnBench");
       // A swap for a champion I can't take did nothing and showed no error (ARAM, 2026-11-17); the PC locks those.
       const allowed = benchAllowed(ctx.lists?.().pickable, ctx.playable?.());
-      if (allowed && !allowed.has(championId)) throw new ActionError(409, "You don't own that champion, so you can't swap for it");
+      if (allowed && !allowed.has(championId)) throw new ActionError(409, "benchNotOwned");
       const status = await call(http, "POST", `/lol-champ-select/v1/session/bench/swap/${championId}`);
-      if (status === 404) throw new ActionError(502, "This League client can't swap from the bench from here. Use your PC.");
+      if (status === 404) throw new ActionError(502, "benchUnsupported");
     },
   },
   "champ-select/reroll": {
@@ -468,10 +477,10 @@ const ACTIONS = {
     async run(_input, http) {
       const session = await getSession(http);
       const left = rerollsLeft(session);
-      if (left === null) throw new ActionError(409, "This mode doesn't allow rerolls");
-      if (left < 1) throw new ActionError(409, "You have no rerolls left");
+      if (left === null) throw new ActionError(409, "noRerolls");
+      if (left < 1) throw new ActionError(409, "rerollsUsed");
       const status = await call(http, "POST", "/lol-champ-select/v1/session/my-selection/reroll");
-      if (status === 404) throw new ActionError(502, "This League client can't reroll from here. Use your PC.");
+      if (status === 404) throw new ActionError(502, "rerollUnsupported");
     },
   },
   "invitations/accept": invitationAction("accept"),
@@ -482,22 +491,22 @@ const ACTIONS = {
     async run(input, http, ctx) {
       const handle = handleFrom(input, "friend");
       const key = resolveHandle(ctx, "friend", handle);
-      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "Open a lobby first");
+      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "openLobbyFirst");
       const lobby = await http.getOrNull<{ localMember?: { isLeader?: unknown; allowedInviteOthers?: unknown } }>(URI.lobby);
       const allowed = lobby?.localMember?.allowedInviteOthers ?? lobby?.localMember?.isLeader;
-      if (allowed !== true) throw new ActionError(409, "Only the party leader can invite to this lobby");
+      if (allowed !== true) throw new ActionError(409, "leaderInvites");
       // Re-check against the live friends list: still a friend, still online in League, not already here.
       const friends = await readFriends(http, ctx.handles!);
       const friend = friends?.options.find((f) => f.handle === handle);
       const raw = friends?.raw.find((f) => friendKey(f) === key);
-      if (!friend || !raw) throw new ActionError(409, `${HANDLE_GONE.friend}, or they went offline`);
-      if (!friend.canInvite) throw new ActionError(409, `${friend.name}: ${friend.status.toLowerCase()}`);
+      if (!friend || !raw) throw new ActionError(409, "friendGoneOrOffline");
+      if (!friend.canInvite) throw new ActionError(409, "friendCantInvite", { name: friend.name, status: friend.status });
       // LolLobbyLobbyInvitationDto takes toSummonerId and toPuuid; send whichever the friend has.
       const invite: Record<string, unknown> = {};
       if (Number.isInteger(raw.summonerId) && (raw.summonerId as number) > 0) invite.toSummonerId = raw.summonerId;
       if (typeof raw.puuid === "string" && raw.puuid) invite.toPuuid = raw.puuid;
       const status = await call(http, "POST", "/lol-lobby/v2/lobby/invitations", [invite]);
-      if (status === 404) throw new ActionError(502, "This League client can't send invitations from here. Use your PC.");
+      if (status === 404) throw new ActionError(502, "inviteUnsupported");
     },
   },
   "lobby/mode": {
@@ -506,22 +515,22 @@ const ACTIONS = {
     async run(input, http) {
       const queueId = positiveInt(input, "queueId");
       const phase = await getPhase(http);
-      if (phase === "Matchmaking") throw new ActionError(409, "Leave the queue first");
-      if (phase !== "Lobby" && phase !== "None") throw new ActionError(409, "You can change the mode from the lobby");
+      if (phase === "Matchmaking") throw new ActionError(409, "leaveQueueFirst");
+      if (phase !== "Lobby" && phase !== "None") throw new ActionError(409, "modeFromLobby");
       const lobby = phase === "Lobby" ? await http.getOrNull<RawLobby>(URI.lobby) : null;
-      if (lobby && !canChangeMode(lobby)) throw new ActionError(409, "Only the party leader can change the mode");
+      if (lobby && !canChangeMode(lobby)) throw new ActionError(409, "leaderMode");
       if (lobby?.gameConfig?.queueId === queueId) return;
       // Only modes the play menu offers (no custom games, tutorials or switched-off queues).
       const queues = await listQueues(http);
       const queue = queues?.find((q) => q.id === queueId);
-      if (!queue) throw new ActionError(409, "That mode isn't available right now");
-      if (!queue.canPick) throw new ActionError(409, `${queue.name}: ${queue.reason?.toLowerCase() ?? "not available right now"}`);
+      if (!queue) throw new ActionError(409, "modeUnavailable");
+      if (!queue.canPick) throw new ActionError(409, "modeNotPickable", { name: queue.name, reason: queue.reason ?? "qUnavailable" });
 
       const before = memberCount(lobby);
       const res = await http.request("POST", URI.lobby, { queueId });
       if (res.status < 200 || res.status >= 300) {
-        if (res.status === 404) throw new ActionError(502, "This League client can't change the mode from here. Use your PC.");
-        throw new ActionError(502, friendlyLcuError(lcuErrorMessage(res.body)) ?? `League client refused (${res.status})`);
+        if (res.status === 404) throw new ActionError(502, "modeUnsupported");
+        throw new ActionError(502, friendlyLcuError(lcuErrorMessage(res.body)) ?? { code: "lcuStatus", params: { status: res.status } });
       }
       // Not yet checked on a live client: does the party stay together? Log it so the activity log tells.
       if (before > 1) {
@@ -536,11 +545,11 @@ const ACTIONS = {
     validate: (input) => void rolesFrom(input),
     async run(input, http) {
       const [firstPreference, secondPreference] = rolesFrom(input);
-      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "Open a lobby first");
+      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "openLobbyFirst");
       const lobby = await http.getOrNull<RawLobby>(URI.lobby);
-      if (!lobby?.gameConfig?.showPositionSelector) throw new ActionError(409, "This mode doesn't use roles");
+      if (!lobby?.gameConfig?.showPositionSelector) throw new ActionError(409, "noRoles");
       const status = await call(http, "PUT", ROLE_PATH, { firstPreference, secondPreference });
-      if (status === 404) throw new ActionError(502, "This League client can't set roles from here. Use your PC.");
+      if (status === 404) throw new ActionError(502, "rolesUnsupported");
     },
   },
   "chat/send": {
@@ -550,9 +559,9 @@ const ACTIONS = {
       const text = chatText(input);
       // The room is looked up again here: the phone never names a conversation.
       const conversation = await currentConversation(http);
-      if (!conversation) throw new ActionError(409, "There's no chat to send to right now");
+      if (!conversation) throw new ActionError(409, "noChat");
       const status = await call(http, "POST", conversationPath(conversation.id, "messages"), { body: text, type: "groupchat" });
-      if (status === 404) throw new ActionError(409, "That chat isn't open anymore");
+      if (status === 404) throw new ActionError(409, "chatGone");
     },
   },
   "champ-select/swap/accept": swapAction("accept"),
@@ -572,11 +581,11 @@ export async function runAction(name: ActionName, body: unknown, ctx: ActionCont
   const def: ActionDef = ACTIONS[name];
   const input = parseInput(body, def.keys);
   def.validate?.(input);
-  if (!ctx.http) throw new ActionError(503, "League client not connected");
+  if (!ctx.http) throw new ActionError(503, "lcuNotConnected");
   try {
     await def.run(input, ctx.http, ctx);
   } catch (e) {
     if (e instanceof ActionError) throw e;
-    throw new ActionError(502, "Couldn't reach the League client");
+    throw new ActionError(502, "lcuUnreachable");
   }
 }

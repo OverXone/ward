@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { friendlyLcuError, runAction, type ActionName } from "../src/actions";
+import { english, type Msg } from "../src/shared/messages";
 import type { LcuHttp } from "../src/lcu/http";
 import { expectError, fakeLcu, ok, type Route } from "./fake-lcu";
 import { advanceTo, aramSession, draftSession, subsetSession } from "./fixtures/sessions";
@@ -307,15 +308,15 @@ describe("friendlyLcuError", () => {
     const msg = friendlyLcuError(
       "Error response for PATCH /lol-lobby-team-builder/champ-select/v1/session/actions/8: BAN_LOCK_FAILED_TEAMMATE_HOVERING_CHAMPION",
     );
-    expect(msg).toMatch(/teammate wants to play that champion/);
-    expect(msg).not.toMatch(/lol-lobby|PATCH/);
+    expect(msg).toEqual({ code: "banTeammateHovering" });
+    expect(english(msg as Msg)).toMatch(/teammate wants to play that champion/);
   });
   it("turns unknown codes into words", () => {
-    expect(friendlyLcuError("Error response for POST /x/y: SOME_NEW_CODE")).toBe("League refused: some new code.");
-    expect(friendlyLcuError("Error response for POST /lol-lobby/v2/lobby/matchmaking/search: GATEKEEPER_RESTRICTED")).toMatch(/won't start the queue/);
+    expect(friendlyLcuError("Error response for POST /x/y: SOME_NEW_CODE")).toEqual({ code: "lcuRefused", params: { words: "some new code" } });
+    expect(friendlyLcuError("Error response for POST /lol-lobby/v2/lobby/matchmaking/search: GATEKEEPER_RESTRICTED")).toEqual({ code: "gatekeeperRestricted" });
   });
   it("keeps plain messages and handles none", () => {
-    expect(friendlyLcuError("Something broke")).toBe("Something broke");
+    expect(friendlyLcuError("Something broke")).toEqual({ text: "Something broke" });
     expect(friendlyLcuError(null)).toBeNull();
   });
 });

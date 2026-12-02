@@ -6,6 +6,8 @@
  * doesn't need to render the screens.
  */
 
+import type { FriendStatus, Msg, MsgCode } from "./messages";
+
 export type LcuStatus = "searching" | "connecting" | "connected";
 
 /** Gameflow phases reported by /lol-gameflow/v1/gameflow-phase. Unknown values pass through as strings. */
@@ -51,7 +53,7 @@ export interface LobbyView {
    * Why League won't start the queue for this party even though it says it can (canStartActivity
    * stays true): e.g. two players with the same first role. Null when there's no such problem.
    */
-  partyIssue: string | null;
+  partyIssue: Msg | null;
 }
 
 /** A game mode I could switch my lobby to (GET /api/queues). */
@@ -62,7 +64,7 @@ export interface QueueOption {
   /** League would let me (and my party) play it right now. */
   canPick: boolean;
   /** Why not, in a few words (null when canPick). */
-  reason: string | null;
+  reason: MsgCode | null;
 }
 
 export interface QueueView {
@@ -185,8 +187,7 @@ export interface InvitationView {
 export interface FriendOption {
   handle: string;
   name: string;
-  /** "Online", "Away", "In queue", "In champ select", "In game", "In your lobby", "Invited" */
-  status: string;
+  status: FriendStatus;
   canInvite: boolean;
 }
 
@@ -239,6 +240,8 @@ export interface PhoneState {
   autoAccept: boolean;
   /** My pre-picks and pre-bans per role (see prepicks.ts). */
   prepicks: Prepicks;
+  /** The League client's language, e.g. "es_ES" (null until it says). */
+  locale: string | null;
 }
 
 export interface ChampionSummary {
@@ -255,7 +258,11 @@ export type ServerMessage =
 export type ClientMessage = { type: "auth"; token: string };
 
 export interface ApiError {
+  /** English text (shown when the phone has no translation). */
   error: string;
+  /** Set when the phone can translate the message. */
+  code?: MsgCode;
+  params?: Msg["params"];
 }
 
 /** Roles pre-picks are set for. ANY is used when champ select gives me no role (blind pick), and as a fallback. */

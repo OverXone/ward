@@ -60,11 +60,11 @@ describe("friends to invite", () => {
     const h = new Handles();
     const list = deriveFriends(FRIENDS, { members: [{ summonerId: 1002 }, { summonerId: 2007 }] }, [{ toSummonerId: 2008, state: "Pending" }], h);
     expect(list.map((f) => [f.name, f.status, f.canInvite])).toEqual([
-      ["DuoPartner", "Online", true],
-      ["MidOrFeed", "Away", true],
-      ["Grinder", "In game", true],
-      ["AlreadyHere", "In your lobby", false],
-      ["Asked", "Invited", false],
+      ["DuoPartner", "online", true],
+      ["MidOrFeed", "away", true],
+      ["Grinder", "inGame", true],
+      ["AlreadyHere", "inLobby", false],
+      ["Asked", "invited", false],
     ]);
     expect(h.resolve("friend", list[0]!.handle)).toBe(2001);
     expect(JSON.stringify(list)).not.toMatch(/2001|summonerId|puuid/);

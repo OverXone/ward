@@ -3,7 +3,8 @@ import type { QueueView } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
-import { app, clock, PENALTY_LABEL, penaltySecondsLeft, queueSeconds, run } from "../store";
+import { t } from "../i18n";
+import { app, clock, penaltyLabel, penaltySecondsLeft, queueSeconds, run } from "../store";
 
 const props = defineProps<{ queue: QueueView | null; queueName: string | null }>();
 const busy = ref(false);
@@ -14,8 +15,8 @@ const estimate = computed(() => (props.queue?.estimatedQueueTime ? clock(props.q
 const penalty = computed(() => {
   const kind = app.state?.penalty?.kind;
   const left = penaltySecondsLeft();
-  if (kind && left > 0) return `${PENALTY_LABEL[kind]}: ${clock(left)} left`;
-  return props.queue && props.queue.penaltySeconds > 0 ? `Queue delay: ${clock(props.queue.penaltySeconds)} left` : null;
+  if (kind && left > 0) return t("penaltyLeft", { label: penaltyLabel(kind), time: clock(left) });
+  return props.queue && props.queue.penaltySeconds > 0 ? t("penaltyLeft", { label: t("penaltyDelay"), time: clock(props.queue.penaltySeconds) }) : null;
 });
 
 async function cancel() {
@@ -29,17 +30,17 @@ async function cancel() {
   <main class="screen">
     <div class="center">
       <div class="pulse" aria-hidden="true"></div>
-      <p class="eyebrow">In queue{{ queueName ? ` · ${queueName}` : "" }}</p>
+      <p class="eyebrow">{{ t("inQueue") }}{{ queueName ? ` · ${queueName}` : "" }}</p>
       <div class="timer mono" aria-live="off">{{ elapsed }}</div>
-      <p class="sub" v-if="estimate">Estimated {{ estimate }}</p>
+      <p class="sub" v-if="estimate">{{ t("estimated", { time: estimate }) }}</p>
       <p class="penalty mono" v-if="penalty">{{ penalty }}</p>
       <p class="penalty" v-for="err in queue?.errors ?? []" :key="err">{{ err }}</p>
-      <p class="sub small">Keep this open. Your phone will buzz when a match is found.</p>
+      <p class="sub small">{{ t("keepOpen") }}</p>
     </div>
     <ChatButton />
     <AutoAcceptToggle />
     <div class="actions">
-      <button class="btn btn-ghost" :disabled="busy" @click="cancel">Cancel queue</button>
+      <button class="btn btn-ghost" :disabled="busy" @click="cancel">{{ t("cancelQueue") }}</button>
     </div>
   </main>
 </template>

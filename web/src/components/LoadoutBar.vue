@@ -2,6 +2,7 @@
 import { SMITE_SPELL_ID, type SkinOption, type SpellOption } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
 import * as api from "../api";
+import { t } from "../i18n";
 import { run, showToast } from "../store";
 import AssetImage from "./AssetImage.vue";
 
@@ -50,8 +51,12 @@ watch(
   },
   { immediate: true },
 );
-const allSkins = computed(() => (skins.value ?? []).flatMap((s) => [{ id: s.id, name: s.name }, ...s.chromas.map((c) => ({ id: c.id, name: `${s.name} (${c.name})` }))]));
-const skinName = computed(() => allSkins.value.find((s) => s.id === props.skinId)?.name ?? (props.skinId ? "Skin" : "Default"));
+/** League names the base skin after the champion; the PC calls it "Default". */
+const skinLabel = (s: SkinOption) => (s.isBase ? t("defaultSkin") : s.name);
+const allSkins = computed(() =>
+  (skins.value ?? []).flatMap((s) => [{ id: s.id, name: skinLabel(s) }, ...s.chromas.map((c) => ({ id: c.id, name: `${skinLabel(s)} (${c.name})` }))]),
+);
+const skinName = computed(() => allSkins.value.find((s) => s.id === props.skinId)?.name ?? (props.skinId ? t("skin") : t("defaultSkin")));
 /** The skin whose chromas are shown: the selected skin, or the parent of the selected chroma. */
 const parentSkin = computed(() => skins.value?.find((s) => s.id === props.skinId || s.chromas.some((c) => c.id === props.skinId)) ?? null);
 
@@ -60,7 +65,7 @@ const busy = ref(false);
 
 async function openSpell(slot: 0 | 1) {
   if (locked(slot)) {
-    showToast("Junglers have to take Smite. Change your other spell.", "info");
+    showToast(t("junglersSmite"), "info");
     return;
   }
   if (await loadSpells()) sheet.value = { kind: "spell", slot };
@@ -89,13 +94,13 @@ async function chooseSkin(id: number) {
 </script>
 
 <template>
-  <section class="loadout" aria-label="Your spells and skin">
+  <section class="loadout" :aria-label="t('loadout')">
     <button
       v-for="slot in [0, 1] as const"
       :key="slot"
       class="spell"
       :class="{ locked: locked(slot) }"
-      :aria-label="`Spell ${slot === 0 ? 'D' : 'F'}: ${spellName(spells[slot]) || 'none'}${locked(slot) ? ' (junglers keep Smite)' : ''}`"
+      :aria-label="t('spellLabel', { key: slot === 0 ? 'D' : 'F', name: spellName(spells[slot]) || t('spellNone') }) + (locked(slot) ? ' ' + t('junglersKeepSmite') : '')"
       @click="openSpell(slot)"
     >
       <AssetImage kind="spell" :id="spells[slot]" :width="40" :label="spellName(spells[slot]) || '?'" />
@@ -105,7 +110,7 @@ async function chooseSkin(id: number) {
       </span>
     </button>
     <button v-if="canPickSkin && skins?.length" class="skin" @click="sheet = { kind: 'skin' }">
-      <span class="skin-label">Skin</span>
+      <span class="skin-label">{{ t("skin") }}</span>
       <span class="skin-name">{{ skinName }}</span>
     </button>
   </section>
@@ -113,7 +118,7 @@ async function chooseSkin(id: number) {
   <div v-if="sheet" class="backdrop" @click.self="sheet = null">
     <section class="sheet" role="dialog" aria-modal="true">
       <template v-if="sheet.kind === 'spell'">
-        <h2 class="title">Spell {{ sheet.slot === 0 ? "D" : "F" }}</h2>
+        <h2 class="title">{{ t("spell", { key: sheet.slot === 0 ? "D" : "F" }) }}</h2>
         <div class="spell-grid">
           <button
             v-for="s in spellList ?? []"
@@ -129,7 +134,7 @@ async function chooseSkin(id: number) {
         </div>
       </template>
       <template v-else>
-        <h2 class="title">Skin</h2>
+        <h2 class="title">{{ t("skin") }}</h2>
         <div class="skin-grid">
           <button
             v-for="s in skins ?? []"
@@ -139,14 +144,14 @@ async function chooseSkin(id: number) {
             :disabled="busy"
             @click="chooseSkin(s.id)"
           >
-            <AssetImage kind="skin" :id="s.id" :width="96" :height="96" :label="s.name" />
-            <span class="opt-name">{{ s.name }}</span>
+            <AssetImage kind="skin" :id="s.id" :width="96" :height="96" :label="skinLabel(s)" />
+            <span class="opt-name">{{ skinLabel(s) }}</span>
           </button>
         </div>
         <div v-if="parentSkin?.chromas.length" class="chromas">
-          <span class="chroma-label">Chromas for {{ parentSkin.name }}</span>
+          <span class="chroma-label">{{ t("chromasFor", { name: skinLabel(parentSkin) }) }}</span>
           <div class="chroma-row">
-            <button class="chroma" :class="{ current: skinId === parentSkin.id }" :disabled="busy" aria-label="No chroma" @click="chooseSkin(parentSkin.id)">
+            <button class="chroma" :class="{ current: skinId === parentSkin.id }" :disabled="busy" :aria-label="t('noChroma')" @click="chooseSkin(parentSkin.id)">
               <span class="dot none"></span>
             </button>
             <button
@@ -163,7 +168,7 @@ async function chooseSkin(id: number) {
           </div>
         </div>
       </template>
-      <button class="btn btn-ghost close" @click="sheet = null">Done</button>
+      <button class="btn btn-ghost close" @click="sheet = null">{{ t("done") }}</button>
     </section>
   </div>
 </template>

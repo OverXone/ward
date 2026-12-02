@@ -2,6 +2,7 @@ import type { ChampionSummary, ChatView, PenaltyKind, PhoneState } from "@shared
 import { reactive } from "vue";
 import { chatAlert } from "./alerts";
 import * as api from "./api";
+import { i18n, t } from "./i18n";
 
 const CHAT_SEEN_KEY = "lolc.chatSeen";
 
@@ -96,6 +97,7 @@ function onState(state: PhoneState): void {
   if (state.lcu !== "connected") app.champions = new Map();
   lastLcuStatus = state.lcu;
   noteNewChat(app.state?.chat ?? null, state.chat);
+  if (state.locale) i18n.clientLocale = state.locale;
   app.state = state;
 }
 
@@ -157,7 +159,7 @@ async function pairWithTicket(ticket: string): Promise<void> {
     await api.pair({ ticket });
     app.paired = true;
   } catch (e) {
-    showToast(app.paired ? "This QR code was already used, but this phone is still paired." : (e as Error).message, app.paired ? "info" : "error");
+    showToast(app.paired ? t("qrUsedStillPaired") : (e as Error).message, app.paired ? "info" : "error");
   } finally {
     app.pairing = false;
   }
@@ -175,7 +177,7 @@ function openSocket(): void {
     },
     onUnauthorized: () => {
       unpair();
-      showToast("This phone isn't paired with this PC anymore. Scan the QR code in the Ward window or enter the code.", "info");
+      showToast(t("notPairedAnymore"), "info");
     },
   });
 }
@@ -194,7 +196,7 @@ export async function run(name: api.ActionName, body?: Record<string, unknown>):
   } catch (e) {
     if (e instanceof api.UnauthorizedError) {
       unpair();
-      showToast("This phone isn't paired with this PC anymore. Scan the QR code in the Ward window or enter the code.", "info");
+      showToast(t("notPairedAnymore"), "info");
     } else {
       showToast((e as Error).message);
     }
@@ -211,11 +213,8 @@ export function champSelectSecondsLeft(): number {
 }
 
 /** What the phone calls each kind of queue delay. */
-export const PENALTY_LABEL: Record<PenaltyKind, string> = {
-  dodge: "Dodge timer",
-  lowPriority: "Low-priority queue",
-  delay: "Queue delay",
-};
+export const penaltyLabel = (kind: PenaltyKind) =>
+  t(kind === "dodge" ? "penaltyDodge" : kind === "lowPriority" ? "penaltyLowPriority" : "penaltyDelay");
 
 /** m:ss */
 export const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}`;

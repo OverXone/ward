@@ -2,6 +2,7 @@
 import type { FriendOption } from "@shared/phone-api";
 import { onBeforeUnmount, ref } from "vue";
 import * as api from "../api";
+import { displayName, friendStatus, t } from "../i18n";
 import { run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 
@@ -34,17 +35,17 @@ async function invite(f: FriendOption) {
 </script>
 
 <template>
-  <BottomSheet title="Invite friends" @close="emit('close')">
+  <BottomSheet :title="t('inviteFriends')" @close="emit('close')">
     <p v-if="error" class="note">{{ error }}</p>
-    <p v-else-if="!friends" class="note">Loading your friends…</p>
-    <p v-else-if="!friends.length" class="note">None of your friends are online in League right now.</p>
+    <p v-else-if="!friends" class="note">{{ t("loadingFriends") }}</p>
+    <p v-else-if="!friends.length" class="note">{{ t("noFriendsOnline") }}</p>
     <div v-for="f in friends ?? []" :key="f.handle" class="friend">
       <span class="text">
-        <span class="name">{{ f.name }}</span>
-        <span class="status" :class="{ busy: f.status !== 'Online' }">{{ f.status }}</span>
+        <span class="name">{{ displayName(f.name) }}</span>
+        <span class="status" :class="{ busy: f.status !== 'online' }">{{ friendStatus(f.status) }}</span>
       </span>
       <button v-if="f.canInvite" class="btn btn-accept invite" :disabled="!!busy" @click="invite(f)">
-        {{ busy === f.handle ? "Inviting…" : "Invite" }}
+        {{ busy === f.handle ? t("inviting") : t("invite") }}
       </button>
     </div>
   </BottomSheet>

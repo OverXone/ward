@@ -15,6 +15,7 @@
  * in champ select names come only from the session, so names League hides there stay hidden.
  */
 
+import { PLACEHOLDER_NAMES } from "./shared/messages";
 import { randomBytes } from "node:crypto";
 import type { LcuHttp } from "./lcu/http";
 import type { LcuEvent } from "./lcu/socket";
@@ -156,8 +157,8 @@ export function deriveMessages(
     const isMe = !!member?.isMe || ids.some((k) => me.has(k));
     // In champ select only the session's names are used: League hides some names there on purpose.
     const extra = room.kind === "lobby" ? ids.map((k) => extraNames.get(k)).find(Boolean) : undefined;
-    const fallback = room.kind === "champSelect" ? "Teammate" : "Someone";
-    const name = isMe ? "You" : (member?.name || extra || fallback).slice(0, 32);
+    const fallback = room.kind === "champSelect" ? PLACEHOLDER_NAMES.teammate : PLACEHOLDER_NAMES.someone;
+    const name = isMe ? PLACEHOLDER_NAMES.you : (member?.name || extra || fallback).slice(0, 32);
     const time = typeof m.timestamp === "string" ? Date.parse(m.timestamp) : NaN;
     const key = typeof m.id === "string" || typeof m.id === "number" ? String(m.id) : `${String(m.timestamp)}|${ids[0] ?? ""}|${text}`;
     out.push({

@@ -1,3 +1,4 @@
+import { english } from "../src/shared/messages";
 import { describe, expect, it } from "vitest";
 import { runAction, type ActionName } from "../src/actions";
 import type { LcuHttp } from "../src/lcu/http";
@@ -45,7 +46,7 @@ describe("deriveQueues", () => {
       "Co-op vs AI: Co-op vs. AI Intermediate",
       "Teamfight Tactics: Teamfight Tactics",
     ]);
-    expect(list.find((x) => x.id === 1700)).toMatchObject({ canPick: false, reason: "Requirements not met" });
+    expect(list.find((x) => x.id === 1700)).toMatchObject({ canPick: false, reason: "qRequirements" });
   });
 
   it("greys out what the party may not play, with the reason", () => {
@@ -56,14 +57,14 @@ describe("deriveQueues", () => {
       { queueId: 450, eligible: false, restrictions: [{ restrictionCode: "PlayerLeaverTaintedWarningRestriction" }, { restrictionCode: "QPPlayerPositionCoverageRestriction" }] },
     ];
     const list = deriveQueues(QUEUE_LIST, eligibility, 2);
-    expect(list.find((x) => x.id === 420)).toMatchObject({ canPick: false, reason: "Party ranks too far apart" });
-    expect(list.find((x) => x.id === 400)).toMatchObject({ canPick: false, reason: "Not available right now" });
+    expect(list.find((x) => x.id === 420)).toMatchObject({ canPick: false, reason: "qRanksApart" });
+    expect(list.find((x) => x.id === 400)).toMatchObject({ canPick: false, reason: "qUnavailable" });
     expect(list.find((x) => x.id === 450)).toMatchObject({ canPick: true, reason: null });
   });
 
   it("checks the party size against the mode's premade sizes", () => {
     const list = deriveQueues(QUEUE_LIST, null, 3);
-    expect(list.find((x) => x.id === 420)).toMatchObject({ canPick: false, reason: "Party too big for this mode" });
+    expect(list.find((x) => x.id === 420)).toMatchObject({ canPick: false, reason: "qPartyTooBig" });
     expect(list.find((x) => x.id === 450)?.canPick).toBe(true);
   });
 
@@ -93,8 +94,8 @@ describe("deriveLobby roles and mode", () => {
 });
 
 describe("deriveLobby party issues", () => {
-  const flex = (firsts: string[], mine: string, codes: string[] = []) =>
-    deriveLobby(
+  const flex = (firsts: string[], mine: string, codes: string[] = []) => {
+    const issue = deriveLobby(
       {
         canStartActivity: true,
         localMember: { isLeader: true, firstPositionPreference: mine },
@@ -104,6 +105,8 @@ describe("deriveLobby party issues", () => {
       },
       "Ranked Flex",
     )?.partyIssue;
+    return issue ? english(issue) : null;
+  };
 
   it("names a first role two players share (live Flex lobby, 2026-12-01)", () => {
     expect(flex(["FILL", "JUNGLE", "JUNGLE"], "JUNGLE", ["QPPartyPositionCoverageRestriction"])).toMatch(/You and a teammate both have Jungle/);

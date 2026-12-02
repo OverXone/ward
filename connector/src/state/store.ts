@@ -5,6 +5,7 @@
  * gameflow phase changes, and (b) live websocket events in between.
  */
 
+import { PLACEHOLDER_NAMES, type Msg } from "../shared/messages";
 import { EventEmitter } from "node:events";
 import type { LcuHttp } from "../lcu/http";
 import { log } from "../log";
@@ -151,28 +152,23 @@ export function deriveLobby(lobby: RawLobby | null, queueName: string | null): L
   };
 }
 
-const ROLE_WORDS: Partial<Record<Role, string>> = { TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "Bot", UTILITY: "Support" };
+const REAL_ROLES: ReadonlySet<Role> = new Set(["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]);
 
 /**
  * Live client, 2026-12-01 (Ranked Flex): two players with Jungle first gave the lobby restriction
  * QPPartyPositionCoverageRestriction with canStartActivity still true; starting the queue then
  * failed with GATEKEEPER_RESTRICTED and the PC said primary selections must be unique.
  */
-export function partyIssue(lobby: RawLobby): string | null {
+export function partyIssue(lobby: RawLobby): Msg | null {
   const codes = (Array.isArray(lobby.restrictions) ? lobby.restrictions : []).map((r) =>
     typeof r?.restrictionCode === "string" ? r.restrictionCode : "",
   );
   const members = Array.isArray(lobby.members) ? lobby.members : [];
   const firsts = members.map((m) => roleOf((m as { firstPositionPreference?: unknown } | null)?.firstPositionPreference));
   const mine = roleOf(lobby.localMember?.firstPositionPreference);
-  const doubled = firsts.find((r, i) => ROLE_WORDS[r] && firsts.indexOf(r) !== i);
-  if (doubled) {
-    const role = ROLE_WORDS[doubled];
-    return doubled === mine
-      ? `You and a teammate both have ${role} as first role. One of you needs to change it.`
-      : `Two teammates both have ${role} as first role. One of them needs to change it.`;
-  }
-  if (codes.some((c) => /PartyPositionCoverage/.test(c))) return "Your party's roles don't fit together. Check the lobby on your PC.";
+  const doubled = firsts.find((r, i) => REAL_ROLES.has(r) && firsts.indexOf(r) !== i);
+  if (doubled) return { code: doubled === mine ? "partySameRoleMine" : "partySameRoleOthers", params: { role: doubled } };
+  if (codes.some((c) => /PartyPositionCoverage/.test(c))) return { code: "partyRolesDontFit" };
   return null;
 }
 
@@ -199,7 +195,7 @@ export function deriveInvitations(
       const queueId = i.gameConfig?.queueId;
       return {
         handle: handles.handle("invite", i.invitationId as string),
-        from: (looked || sent || "A friend").slice(0, 32),
+        from: (looked || sent || PLACEHOLDER_NAMES.aFriend).slice(0, 32),
         queueName: isId(queueId) ? (queueNames.get(queueId) ?? null) : null,
         canAccept: i.canAcceptInvitation !== false,
       };
@@ -261,6 +257,8 @@ export class Store extends EventEmitter {
   private http: LcuHttp | null = null;
   private lcuStatus: LcuStatus = "searching";
   private queueNames = new Map<number, string>();
+  /** The client's language ("es_ES"), read once per connection. */
+  private locale: string | null = null;
   private lastJson = "";
   private snapshotRetry: NodeJS.Timeout | null = null;
   /** Bumped by every live event, so a slower HTTP snapshot never overwrites newer event data. */
@@ -325,6 +323,7 @@ export class Store extends EventEmitter {
     this.playable = null;
     this.playableFetchedAt = 0;
     this.queueNames.clear();
+    this.locale = null;
     this.inviterNames.clear();
     this.inviterLookups.clear();
     this.handles.clear();
@@ -478,6 +477,7 @@ export class Store extends EventEmitter {
     for (const [k, v] of entries) if ((this.versions.get(k) ?? 0) === (before.get(k) ?? 0)) this.applyFetched(k, v);
     this.recompute();
     this.checkChampionLists();
+    if (!this.locale) void this.readLocale(http);
 
     if (this.snapshotRetry) clearTimeout(this.snapshotRetry);
     this.snapshotRetry = null;
@@ -485,6 +485,16 @@ export class Store extends EventEmitter {
       // gameflow plugin not loaded yet (client still booting)
       this.snapshotRetry = setTimeout(() => void this.refreshAll(), 3000);
     }
+  }
+
+  /** The client's language, so the phone can match it. Retried with the snapshot until the client says. */
+  private async readLocale(http: LcuHttp): Promise<void> {
+    const res = await http.getOrNull<{ locale?: unknown }>("/riotclient/region-locale");
+    const locale = typeof res?.locale === "string" && /^[a-z]{2}_[A-Z]{2}$/.test(res.locale) ? res.locale : null;
+    if (http !== this.http || !locale || locale === this.locale) return;
+    this.locale = locale;
+    log.info(`League client language: ${locale}`);
+    this.recompute();
   }
 
   /** Applies an HTTP snapshot value (no recompute). */
@@ -656,6 +666,7 @@ export class Store extends EventEmitter {
       penalty: connected && this.penalty ? this.penaltyView() : null,
       autoAccept: !!this.autoAccept,
       prepicks: this.prepicks ?? emptyPrepicks(),
+      locale: connected ? (this.locale ?? null) : null,
     };
   }
 
