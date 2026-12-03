@@ -144,7 +144,7 @@ async function main() {
   const names = modes.map((q) => q.name);
   check(names.includes("ARAM") && names.includes("Teamfight Tactics"), "game modes listed");
   check(!["URF", "Tutorial 1", "Custom", "Hidden test queue"].some((n) => names.includes(n)), "switched-off, tutorial, custom and hidden modes left out");
-  check(modes.find((q) => q.id === 870)?.reason === "Level too high" && modes.find((q) => q.id === 490)?.canPick === true, "ineligible mode greyed out, Quickplay slot checks don't block");
+  check(modes.find((q) => q.id === 870)?.reason === "qLevelHigh" && modes.find((q) => q.id === 490)?.canPick === true, "ineligible mode greyed out, Quickplay slot checks don't block");
   check((await act("lobby/mode", { queueId: 870 })).status === 409, "can't switch to a mode League won't allow");
   check((await act("lobby/mode", { queueId: 3100 })).status === 409, "can't switch to a custom game");
   check((await act("lobby/mode", { queueId: 450 })).status === 204, "switch to ARAM");
