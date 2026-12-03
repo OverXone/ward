@@ -280,6 +280,8 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     staticFiles: staticFiles(),
     setAutoAccept: (on) => autoAccept.set(on),
     setPrepicks: (role, list) => prepicker.set(role, list),
+    setAutoLock: (setting) => prepicker.setAutoLock(setting),
+    skipAutoLock: (skip) => prepicker.skipThisGame(skip),
   });
   const phoneSocket = attachPhoneSocket(server, { host: expectedHost({ host: lanHost, port: opts.port }), devices, limiter, store, onOnline: () => hooks.onPhoneOnline() });
   const autoAccept = new AutoAccept({
@@ -288,19 +290,20 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     phonesOnline: () => phoneSocket.count(),
     accept: () => runAction("ready-check/accept", undefined, { http: manager.http }),
   });
-  // The same checks as a hover from the phone.
+  // The same checks as a hover or lock from the phone.
+  const actionContext = () => ({
+    http: manager.http,
+    lists: () => store.championLists(),
+    playable: () => store.playableChampions(),
+    knownChampions: () => champions.list(),
+    loadout,
+    handles: store.handles,
+  });
   const prepicker = new Prepicker({
     file: path.join(defaultDataDir(), "prepicks.json"),
     store,
-    hover: (championId) =>
-      runAction("champ-select/hover", { championId }, {
-        http: manager.http,
-        lists: () => store.championLists(),
-        playable: () => store.playableChampions(),
-        knownChampions: () => champions.list(),
-        loadout,
-        handles: store.handles,
-      }),
+    hover: (championId) => runAction("champ-select/hover", { championId }, actionContext()),
+    lock: () => runAction("champ-select/lock", undefined, actionContext()),
   });
 
   // Right after an update the previous Ward may still be letting go of the port.

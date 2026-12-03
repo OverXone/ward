@@ -33,6 +33,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
   const online: string[] = [];
   const autoAccept: boolean[] = [];
   const prepicks: unknown[] = [];
+  const autoLock: unknown[] = [];
 
   beforeAll(async () => {
     // The Host check needs the port up front, so grab a free one first.
@@ -54,6 +55,8 @@ describe.skipIf(!lanIp)("LAN server", () => {
       getLcu: () => null,
       setAutoAccept: (on) => void autoAccept.push(on),
       setPrepicks: (role, list) => void prepicks.push({ role, ...list }),
+      setAutoLock: (setting) => void autoLock.push(setting),
+      skipAutoLock: (skip) => void autoLock.push({ skip }),
       staticFiles: new Map([["/index.html", { contentType: "text/html", body: Buffer.from("<h1>ui</h1>"), immutable: false }]]),
     });
     await new Promise<void>((r) => server.listen(port, lanIp, () => r()));
@@ -155,6 +158,21 @@ describe.skipIf(!lanIp)("LAN server", () => {
     }
     expect((await send({ role: "TOP", picks: [86, 24], pickBans: [[122], []], bans: [157] })).status).toBe(204);
     expect(prepicks).toEqual([{ role: "TOP", picks: [86, 24], pickBans: [[122], []], bans: [157] }]);
+  });
+
+  it("switches auto-lock, and skips it for one game, with strict bodies", async () => {
+    const headers = { ...auth(), "Content-Type": "application/json" };
+    const post = (path: string, body: string, h: Record<string, string> = headers) => req(path, { method: "POST", headers: h, body });
+    expect((await post("/api/settings/auto-lock", '{"pick":true,"ban":false}', { "Content-Type": "application/json" })).status).toBe(401);
+    for (const body of ['{"pick":true}', '{"pick":"yes","ban":false}', '{"pick":true,"ban":false,"x":1}', "[true]", "{}"]) {
+      expect((await post("/api/settings/auto-lock", body)).status).toBe(400);
+    }
+    for (const body of ['{"skip":1}', '{"skip":true,"x":1}', "{}"]) {
+      expect((await post("/api/settings/auto-lock/skip", body)).status).toBe(400);
+    }
+    expect((await post("/api/settings/auto-lock", '{"pick":true,"ban":false}')).status).toBe(204);
+    expect((await post("/api/settings/auto-lock/skip", '{"skip":true}')).status).toBe(204);
+    expect(autoLock).toEqual([{ pick: true, ban: false }, { skip: true }]);
   });
 
   const json = { "Content-Type": "application/json" };

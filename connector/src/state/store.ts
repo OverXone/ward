@@ -12,7 +12,7 @@ import { log } from "../log";
 import type { LcuEvent } from "../lcu/socket";
 import { Handles } from "../handles";
 import { Chat, CHAT_CONVERSATIONS, chatRoomFor, type ChatMember, type ChatRoom } from "../chat";
-import type { InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
+import type { AutoLockView, InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role } from "../shared/phone-api";
 import { emptyPrepicks } from "../prepicks";
 import { readPlayableChampions } from "../ownership";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
@@ -290,6 +290,7 @@ export class Store extends EventEmitter {
   private readonly now: () => number;
   private autoAccept = false;
   private prepicks: Prepicks = emptyPrepicks();
+  private autoLock: AutoLockView = { pick: false, ban: false, skipped: false, armed: false };
   state: PhoneState;
 
   constructor(opts: { liveGame?: LiveGameOptions; now?: () => number } = {}) {
@@ -308,6 +309,12 @@ export class Store extends EventEmitter {
   /** Shown on the phone (the lists themselves live in prepicks.ts). */
   setPrepicks(prepicks: Prepicks): void {
     this.prepicks = prepicks;
+    this.recompute();
+  }
+
+  /** Shown on the phone (the setting itself lives in prepicks.ts). */
+  setAutoLock(view: AutoLockView): void {
+    this.autoLock = view;
     this.recompute();
   }
 
@@ -666,6 +673,7 @@ export class Store extends EventEmitter {
       penalty: connected && this.penalty ? this.penaltyView() : null,
       autoAccept: !!this.autoAccept,
       prepicks: this.prepicks ?? emptyPrepicks(),
+      autoLock: this.autoLock ?? { pick: false, ban: false, skipped: false, armed: false },
       locale: connected ? (this.locale ?? null) : null,
     };
   }

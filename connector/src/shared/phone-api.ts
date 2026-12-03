@@ -240,6 +240,8 @@ export interface PhoneState {
   autoAccept: boolean;
   /** My pre-picks and pre-bans per role (see prepicks.ts). */
   prepicks: Prepicks;
+  /** Locking in pre-picks and pre-bans by myself (see prepicks.ts). */
+  autoLock: AutoLockView;
   /** The League client's language, e.g. "es_ES" (null until it says). */
   locale: string | null;
 }
@@ -280,3 +282,17 @@ export interface PrepickList {
   bans: number[];
 }
 export type Prepicks = Record<PrepickRole, PrepickList>;
+
+/** Lock in what Ward hovered when my turn is almost over: saved on the PC, picks and bans apart. */
+export interface AutoLockSetting {
+  pick: boolean;
+  ban: boolean;
+}
+export interface AutoLockView extends AutoLockSetting {
+  /** Turned off for this champ select only (back on in the next one). */
+  skipped: boolean;
+  /** Ward will lock in what's on my current turn when time's almost up. */
+  armed: boolean;
+}
+/** How long before my turn ends Ward locks in (the same margin is shown on the phone). */
+export const AUTO_LOCK_BEFORE_MS = 3000;

@@ -258,7 +258,12 @@ export const en = {
   prepickFor: (p: { role: string }) => `Pre-pick for ${p.role}`,
   banWhenPlaying: (p: { name: string }) => `Ban when playing ${p.name}`,
   otherBanFor: (p: { role: string }) => `Other ban for ${p.role}`,
-  prepickNote: "Ward hovers these for you in champion select. You still lock in yourself.",
+  prepickNote: "Ward hovers these for you in champion select.",
+  autoLockHeading: "Lock in for me",
+  autoLockPick: "Lock in my pick",
+  autoLockBan: "Lock in my ban",
+  autoLockHint: (p: { seconds: number }) =>
+    `With ${p.seconds} seconds left in your turn, if it's still what Ward hovered. A champion you choose yourself is never locked for you.`,
   role: "Role",
   roleIsSet: "(set)",
   anyRoleNote: "Used in blind pick, and after a role's own champions.",
@@ -276,6 +281,13 @@ export const en = {
   otherBansNote: "When you play something that isn't above, or after a pick's own bans.",
   addBan: "Add a ban",
   tryNext: "If one is banned or taken, Ward tries the next.",
+
+  // auto-lock, in champion select
+  autoLockArmedPick: (p: { seconds: number }) => `Ward locks this in with ${p.seconds}s left`,
+  autoLockArmedBan: (p: { seconds: number }) => `Ward bans this with ${p.seconds}s left`,
+  autoLockSkip: "Not this game",
+  autoLockSkipped: "Auto-lock is off for this game",
+  autoLockResume: "Turn back on",
 };
 
 function ordinal(n: number): string {
