@@ -254,7 +254,7 @@ watch(hurry, (now, before) => {
 
     <div v-if="cs.myTurn" class="action-bar">
       <div v-if="autoLock" class="auto-lock" role="status">
-        <span>{{
+        <span class="auto-lock-text">{{
           autoLock === "skipped"
             ? t("autoLockSkipped")
             : t(cs.myTurn.type === "ban" ? "autoLockArmedBan" : "autoLockArmedPick", { seconds: lockSeconds })
@@ -442,8 +442,13 @@ watch(hurry, (now, before) => {
   background: var(--surface);
   font-size: 14px;
 }
+.auto-lock-text {
+  flex: 1;
+  min-width: 0;
+}
 .auto-lock-btn {
   flex: none;
+  width: auto;
   min-height: 40px;
   padding: 6px 12px;
   font-size: 14px;
