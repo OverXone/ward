@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { t } from "../i18n";
 import { app, run } from "../store";
 
 const busy = ref(false);
@@ -22,8 +23,8 @@ async function toggle() {
     @click="toggle"
   >
     <span class="text">
-      <span class="label">Auto-accept match</span>
-      <span class="hint">Only while this page is open</span>
+      <span class="label">{{ t("autoAccept") }}</span>
+      <span class="hint">{{ t("autoAcceptHint") }}</span>
     </span>
     <span class="track" :class="{ on: app.state?.autoAccept }" aria-hidden="true"><span class="knob"></span></span>
   </button>

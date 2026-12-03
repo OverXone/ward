@@ -184,6 +184,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
     const again = await req("/api/pair", { method: "POST", headers: json, body });
     expect(again.status).toBe(401);
     expect(JSON.parse(again.body).error).toMatch(/already used/);
+    expect(JSON.parse(again.body).code).toBe("qrUsed");
   });
 
   it("lets a phone unpair itself, and closes its socket when it's removed", async () => {

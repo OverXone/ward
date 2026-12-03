@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MAX_PREPICKS, PREPICK_ROLES, type PrepickList, type PrepickRole, type Role } from "@shared/phone-api";
 import { computed, ref } from "vue";
+import { roleName, t } from "../i18n";
 import { app, championName, run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 import ChampGrid from "./ChampGrid.vue";
@@ -16,14 +17,7 @@ import ChampIcon from "./ChampIcon.vue";
 const props = defineProps<{ myRole: Role | null }>();
 const emit = defineEmits<{ close: [] }>();
 
-const LABEL: Record<PrepickRole, string> = {
-  TOP: "Top",
-  JUNGLE: "Jungle",
-  MIDDLE: "Mid",
-  BOTTOM: "Bot",
-  UTILITY: "Support",
-  ANY: "Any role",
-};
+const label = (r: PrepickRole) => (r === "ANY" ? t("roleAny") : roleName(r));
 
 const role = ref<PrepickRole>(
   props.myRole && (PREPICK_ROLES as readonly string[]).includes(props.myRole) ? (props.myRole as PrepickRole) : "ANY",
@@ -61,10 +55,10 @@ const selected = computed(() => {
 });
 const title = computed(() => {
   const slot = choosing.value;
-  if (!slot) return "Pre-picks and bans";
-  if (slot.kind === "pick") return `Pre-pick for ${LABEL[role.value]}`;
-  if (slot.kind === "pickBan") return `Ban when playing ${championName(current.value.picks[slot.index]!)}`;
-  return `Other ban for ${LABEL[role.value]}`;
+  if (!slot) return t("prepicksTitle");
+  if (slot.kind === "pick") return t("prepickFor", { role: label(role.value) });
+  if (slot.kind === "pickBan") return t("banWhenPlaying", { name: championName(current.value.picks[slot.index]!) });
+  return t("otherBanFor", { role: label(role.value) });
 });
 
 const copy = (l: PrepickList): PrepickList => ({ picks: [...l.picks], pickBans: l.pickBans.map((b) => [...b]), bans: [...l.bans] });
@@ -129,7 +123,7 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
 </script>
 
 <template>
-  <BottomSheet :title="title" :done-label="choosing ? 'Back' : 'Done'" @close="choosing ? (choosing = null) : emit('close')">
+  <BottomSheet :title="title" :done-label="choosing ? t('back') : t('done')" @close="choosing ? (choosing = null) : emit('close')">
     <ChampGrid
       v-if="choosing"
       :champions="champions"
@@ -139,8 +133,8 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
       @choose="choose"
     />
     <template v-else>
-      <p class="note">Ward hovers these for you in champion select. You still lock in yourself.</p>
-      <div class="roles" role="tablist" aria-label="Role">
+      <p class="note">{{ t("prepickNote") }}</p>
+      <div class="roles" role="tablist" :aria-label="t('role')">
         <button
           v-for="r in PREPICK_ROLES"
           :key="r"
@@ -150,68 +144,68 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
           :aria-selected="r === role"
           @click="role = r"
         >
-          {{ LABEL[r] }}<span v-if="hasAny(r)" class="dot" aria-label="(set)"></span>
+          {{ label(r) }}<span v-if="hasAny(r)" class="dot" :aria-label="t('roleIsSet')"></span>
         </button>
       </div>
-      <p v-if="role === 'ANY'" class="note small">Used in blind pick, and after a role's own champions.</p>
+      <p v-if="role === 'ANY'" class="note small">{{ t("anyRoleNote") }}</p>
 
       <section class="group">
-        <h3 class="group-name">Picks, and what to ban when you play them</h3>
+        <h3 class="group-name">{{ t("picksHeading") }}</h3>
         <div v-for="(id, i) in withEmpty(current.picks)" :key="i" class="row">
           <div class="slot">
             <button
               class="pick"
               :class="{ empty: !id }"
               :disabled="busy || !champions.length"
-              :aria-label="id ? `Change ${championName(id)}` : 'Add a pick'"
+              :aria-label="id ? t('changeChampion', { name: championName(id) }) : t('addPick')"
               @click="choosing = { kind: 'pick', index: i }"
             >
               <ChampIcon v-if="id" :id="id" :size="56" />
               <span v-else class="plus" aria-hidden="true">+</span>
-              <span class="name">{{ id ? championName(id) : i === 0 ? "Add a pick" : "Backup pick" }}</span>
+              <span class="name">{{ id ? championName(id) : i === 0 ? t("addPick") : t("backupPick") }}</span>
             </button>
-            <button v-if="id" class="remove" :disabled="busy" :aria-label="`Remove ${championName(id)}`" @click="remove({ kind: 'pick', index: i })">×</button>
+            <button v-if="id" class="remove" :disabled="busy" :aria-label="t('removeChampion', { name: championName(id) })" @click="remove({ kind: 'pick', index: i })">×</button>
           </div>
-          <div v-if="id" class="mini-slots" :aria-label="`Bans when playing ${championName(id)}`">
+          <div v-if="id" class="mini-slots" :aria-label="t('bansWhenPlaying', { name: championName(id) })">
             <div v-for="(b, j) in withEmpty(current.pickBans[i] ?? [])" :key="j" class="slot">
               <button
                 class="mini"
                 :class="{ empty: !b }"
                 :disabled="busy"
-                :aria-label="b ? `Change ban ${championName(b)}` : `Add a ban for ${championName(id)}`"
+                :aria-label="b ? t('changeBan', { name: championName(b) }) : t('addBanFor', { name: championName(id) })"
                 @click="choosing = { kind: 'pickBan', index: i, sub: j }"
               >
                 <ChampIcon v-if="b" :id="b" :size="40" banned />
                 <span v-else class="plus small-plus" aria-hidden="true">+</span>
-                <span class="name">{{ b ? championName(b) : "Ban" }}</span>
+                <span class="name">{{ b ? championName(b) : t("ban") }}</span>
               </button>
-              <button v-if="b" class="remove" :disabled="busy" :aria-label="`Remove ban ${championName(b)}`" @click="remove({ kind: 'pickBan', index: i, sub: j })">×</button>
+              <button v-if="b" class="remove" :disabled="busy" :aria-label="t('removeBan', { name: championName(b) })" @click="remove({ kind: 'pickBan', index: i, sub: j })">×</button>
             </div>
           </div>
         </div>
       </section>
 
       <section class="group">
-        <h3 class="group-name">Other bans</h3>
-        <p class="note small">When you play something that isn't above, or after a pick's own bans.</p>
+        <h3 class="group-name">{{ t("otherBans") }}</h3>
+        <p class="note small">{{ t("otherBansNote") }}</p>
         <div class="slots">
           <div v-for="(id, i) in withEmpty(current.bans)" :key="i" class="slot">
             <button
               class="pick"
               :class="{ empty: !id }"
               :disabled="busy || !champions.length"
-              :aria-label="id ? `Change ${championName(id)}` : 'Add a ban'"
+              :aria-label="id ? t('changeChampion', { name: championName(id) }) : t('addBan')"
               @click="choosing = { kind: 'ban', index: i }"
             >
               <ChampIcon v-if="id" :id="id" :size="56" banned />
               <span v-else class="plus" aria-hidden="true">+</span>
-              <span class="name">{{ id ? championName(id) : "Add a ban" }}</span>
+              <span class="name">{{ id ? championName(id) : t("addBan") }}</span>
             </button>
-            <button v-if="id" class="remove" :disabled="busy" :aria-label="`Remove ${championName(id)}`" @click="remove({ kind: 'ban', index: i })">×</button>
+            <button v-if="id" class="remove" :disabled="busy" :aria-label="t('removeChampion', { name: championName(id) })" @click="remove({ kind: 'ban', index: i })">×</button>
           </div>
         </div>
       </section>
-      <p class="note small">If one is banned or taken, Ward tries the next.</p>
+      <p class="note small">{{ t("tryNext") }}</p>
     </template>
   </BottomSheet>
 </template>

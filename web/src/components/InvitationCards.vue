@@ -2,7 +2,9 @@
 import type { InvitationView } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
 import { invitationAlert } from "../alerts";
+import { displayName, t } from "../i18n";
 import { run } from "../store";
+import RichText from "./RichText.vue";
 
 /** Lobby invitations someone sent me, with Join / Decline. Shown on every screen. */
 const props = defineProps<{ invitations: InvitationView[]; phase: string | null }>();
@@ -30,13 +32,15 @@ async function respond(inv: InvitationView, verb: "accept" | "decline") {
   <section class="invites" aria-live="polite">
     <article v-for="inv in invitations" :key="inv.handle" class="invite card">
       <p class="what">
-        <strong>{{ inv.from }}</strong> invited you{{ inv.queueName ? ` to ${inv.queueName}` : "" }}
+        <RichText
+          :text="inv.queueName ? t('invitedYouTo', { name: displayName(inv.from), queue: inv.queueName }) : t('invitedYou', { name: displayName(inv.from) })"
+        />
       </p>
-      <p v-if="blocked" class="why">You can join after this game.</p>
-      <p v-else-if="!inv.canAccept" class="why">League won't let you join this lobby right now.</p>
+      <p v-if="blocked" class="why">{{ t("joinAfterGame") }}</p>
+      <p v-else-if="!inv.canAccept" class="why">{{ t("cantJoinNow") }}</p>
       <div class="buttons">
-        <button class="btn btn-accept" :disabled="!!busy || blocked || !inv.canAccept" @click="respond(inv, 'accept')">Join</button>
-        <button class="btn btn-ghost" :disabled="!!busy" @click="respond(inv, 'decline')">Decline</button>
+        <button class="btn btn-accept" :disabled="!!busy || blocked || !inv.canAccept" @click="respond(inv, 'accept')">{{ t("join") }}</button>
+        <button class="btn btn-ghost" :disabled="!!busy" @click="respond(inv, 'decline')">{{ t("decline") }}</button>
       </div>
     </article>
   </section>

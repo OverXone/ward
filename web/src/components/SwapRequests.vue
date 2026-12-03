@@ -2,7 +2,9 @@
 import type { ChampSelectPlayer, SwapKind } from "@shared/phone-api";
 import { ref } from "vue";
 import { run } from "../store";
-import { SWAP_TITLES, swapOutcome } from "../swaps";
+import { displayName, t } from "../i18n";
+import { swapOutcome, swapTitle } from "../swaps";
+import RichText from "./RichText.vue";
 
 export interface SwapRequest {
   player: ChampSelectPlayer;
@@ -27,18 +29,15 @@ async function respond(r: SwapRequest, verb: "accept" | "decline" | "cancel") {
   <section class="swaps" aria-live="polite">
     <article v-for="r in requests" :key="key(r)" class="swap card" :class="r.state">
       <p class="what">
-        <template v-if="r.state === 'received'">
-          <strong>{{ r.player.name }}</strong> asks for a {{ SWAP_TITLES[r.kind].toLowerCase() }}
-        </template>
-        <template v-else>Waiting for <strong>{{ r.player.name }}</strong> to answer your {{ SWAP_TITLES[r.kind].toLowerCase() }}</template>
+        <RichText :text="t(r.state === 'received' ? 'swapAsks' : 'swapWaiting', { name: displayName(r.player.name), kind: swapTitle(r.kind).toLowerCase() })" />
       </p>
       <p class="outcome">{{ swapOutcome(r.kind, me, r.player) }}</p>
       <div class="buttons">
         <template v-if="r.state === 'received'">
-          <button class="btn btn-accept" :disabled="!!busy" @click="respond(r, 'accept')">Accept</button>
-          <button class="btn btn-ghost" :disabled="!!busy" @click="respond(r, 'decline')">Decline</button>
+          <button class="btn btn-accept" :disabled="!!busy" @click="respond(r, 'accept')">{{ t("accept") }}</button>
+          <button class="btn btn-ghost" :disabled="!!busy" @click="respond(r, 'decline')">{{ t("decline") }}</button>
         </template>
-        <button v-else class="btn btn-ghost" :disabled="!!busy" @click="respond(r, 'cancel')">Cancel request</button>
+        <button v-else class="btn btn-ghost" :disabled="!!busy" @click="respond(r, 'cancel')">{{ t("cancelRequest") }}</button>
       </div>
     </article>
   </section>

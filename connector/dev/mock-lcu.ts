@@ -4,6 +4,7 @@
  *   npm run mock-lcu                       start (prints the --league-dir to pass to the connector)
  *   npm run mock-lcu -- --no-complete      make POST .../complete return 404 (tests the PATCH fallback)
  *   npm run mock-lcu -- --lazy-complete    make POST .../complete answer 204 without locking (like a live client did)
+ *   npm run mock-lcu -- --locale es_ES     report this client language (default en_US)
  *   npm run mock-lcu -- --game-port 47897  serve the game's live data there instead of 2999
  *                                          (then start the connector with WARD_LIVE_GAME_PORT=47897)
  *
@@ -32,6 +33,8 @@ const noComplete = process.argv.includes("--no-complete");
 const lazyComplete = process.argv.includes("--lazy-complete");
 const gamePortArg = process.argv.indexOf("--game-port");
 const GAME_PORT = gamePortArg >= 0 ? Number(process.argv[gamePortArg + 1]) : 2999;
+const localeArg = process.argv.indexOf("--locale");
+const LOCALE = localeArg >= 0 ? String(process.argv[localeArg + 1]) : "en_US";
 /** How long the mock game's loading screen lasts. */
 const LOADING_MS = 4000;
 
@@ -803,6 +806,10 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "GET" && Object.values(URIS).includes(p)) {
     if (!(p in state)) return lcuError(res, 404, `No ${p}`);
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(state[p]));
+  }
+  if (m === "GET" && p === "/riotclient/region-locale") {
+    const region = { locale: LOCALE, region: "EUW", webLanguage: LOCALE.slice(0, 2), webRegion: "euw" };
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(region));
   }
   if (m === "GET" && p === "/lol-champ-select/v1/all-grid-champions") {
     if (!session) return lcuError(res, 404, "No champ select");

@@ -15,6 +15,7 @@
  * Saved in %APPDATA%\Ward\prepicks.json.
  */
 
+import type { MsgCode } from "./shared/messages";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { log } from "./log";
@@ -45,19 +46,19 @@ export function cleanList(raw: unknown): number[] | null {
  * One role's lists from the phone: picks, each pick's bans and the role's bans. Returns why
  * not when malformed. A pick's bans can't include that pick; the role's bans can't include any.
  */
-export function cleanPrepickList(raw: { picks?: unknown; pickBans?: unknown; bans?: unknown }): PrepickList | string {
+export function cleanPrepickList(raw: { picks?: unknown; pickBans?: unknown; bans?: unknown }): PrepickList | MsgCode | { text: string } {
   const picks = cleanList(raw.picks);
   const bans = cleanList(raw.bans);
-  if (!picks || !bans || !Array.isArray(raw.pickBans)) return "Up to 3 different champions each for picks and bans";
-  if (raw.pickBans.length !== picks.length) return "Send one ban list per pick";
+  if (!picks || !bans || !Array.isArray(raw.pickBans)) return "prepickLimit";
+  if (raw.pickBans.length !== picks.length) return { text: "Send one ban list per pick" };
   const pickBans: number[][] = [];
   for (const [i, list] of raw.pickBans.entries()) {
     const clean = cleanList(list);
-    if (!clean) return "Up to 3 different champions each for picks and bans";
-    if (clean.includes(picks[i]!)) return "A pick can't be one of its own bans";
+    if (!clean) return "prepickLimit";
+    if (clean.includes(picks[i]!)) return "prepickOwnBan";
     pickBans.push(clean);
   }
-  if (picks.some((id) => bans.includes(id))) return "A champion can't be both a pick and a ban";
+  if (picks.some((id) => bans.includes(id))) return "prepickBoth";
   return { picks, pickBans, bans };
 }
 

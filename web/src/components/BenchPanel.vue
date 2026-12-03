@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { t } from "../i18n";
 import { championName, run, showToast } from "../store";
 import ChampIcon from "./ChampIcon.vue";
 
@@ -16,7 +17,7 @@ const anyFree = computed(() => (props.bench ?? []).some((id) => !lockedSet.value
 async function swap(id: number) {
   if (busy.value !== null) return;
   if (lockedSet.value.has(id)) {
-    showToast(`You don't own ${championName(id)}, so you can't swap for it.`, "info");
+    showToast(t("benchNotOwned", { name: championName(id) }), "info");
     return;
   }
   busy.value = id;
@@ -35,11 +36,11 @@ async function reroll() {
 <template>
   <section class="bench card">
     <div class="top">
-      <h2 class="title">Bench</h2>
+      <h2 class="title">{{ t("bench") }}</h2>
       <!-- Hidden at 0: the 2026 ARAM (queue 450) has no rerolls at all. -->
       <button v-if="rerollsLeft" class="btn btn-ghost reroll" :disabled="busy !== null" @click="reroll">
-        <template v-if="busy === 'reroll'">Rerolling…</template>
-        <template v-else>Reroll ({{ rerollsLeft }} left)</template>
+        <template v-if="busy === 'reroll'">{{ t("rerolling") }}</template>
+        <template v-else>{{ t("rerollLeft", { n: rerollsLeft }) }}</template>
       </button>
     </div>
     <template v-if="bench">
@@ -52,7 +53,7 @@ async function reroll() {
           :class="{ busy: busy === id, locked: lockedSet.has(id) }"
           :disabled="busy !== null"
           :aria-disabled="lockedSet.has(id) || undefined"
-          :aria-label="lockedSet.has(id) ? `${championName(id)}, not owned` : `Swap for ${championName(id)}`"
+          :aria-label="lockedSet.has(id) ? t('benchNotOwnedLabel', { name: championName(id) }) : t('swapFor', { name: championName(id) })"
           @click="swap(id)"
         >
           <span class="icon">
@@ -64,10 +65,10 @@ async function reroll() {
           <span class="name">{{ championName(id) }}</span>
         </button>
       </div>
-      <p v-else class="hint">No champions on the bench yet.</p>
+      <p v-else class="hint">{{ t("benchEmpty") }}</p>
       <p v-if="bench.length" class="hint">
-        <template v-if="anyFree">Tap one to swap your champion for it.</template>
-        <template v-else>You don't own any of these champions.</template>
+        <template v-if="anyFree">{{ t("benchTap") }}</template>
+        <template v-else>{{ t("benchNoneOwned") }}</template>
       </p>
     </template>
   </section>

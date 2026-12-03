@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import LanguagePicker from "../components/LanguagePicker.vue";
+import RichText from "../components/RichText.vue";
+import { t } from "../i18n";
 import { pairWithCode } from "../store";
 
 const code = ref("");
@@ -38,11 +41,11 @@ async function submit() {
   <main class="screen">
     <div class="center">
       <div class="logo" aria-hidden="true"></div>
-      <h1 class="title">Connect to your PC</h1>
-      <p class="sub">Scan the QR code in the Ward window with your camera, or type the code it shows. You only need to do this once.</p>
+      <h1 class="title">{{ t("connectToPc") }}</h1>
+      <p class="sub">{{ t("pairSub") }}</p>
 
       <form class="pair card" @submit.prevent="submit">
-        <label for="code">Pairing code</label>
+        <label for="code">{{ t("pairingCode") }}</label>
         <input
           id="code"
           :value="code"
@@ -57,22 +60,17 @@ async function submit() {
         />
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <button class="btn btn-accept" type="submit" :disabled="clean.length !== 8 || busy">
-          {{ busy ? "Connecting…" : "Connect" }}
+          {{ busy ? t("connectingButton") : t("connect") }}
         </button>
       </form>
 
-      <p class="hint">Phone and PC must be on the same Wi-Fi. The code works once; press Enter in the Ward window for a new one.</p>
+      <p class="hint">{{ t("pairHint") }}</p>
 
       <aside v-if="!standalone" class="tip card">
-        <strong>Tip: put it on your home screen</strong>
-        <span v-if="ios">
-          In Safari tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from the icon and type the code there once: the
-          icon doesn't share Safari's login, so a QR scan pairs Safari, not the icon.
-        </span>
-        <span v-else>
-          Open the browser menu (<b>⋮</b>) and choose <b>Add to Home screen</b>, so it opens like an app.
-        </span>
+        <strong>{{ t("homeTipTitle") }}</strong>
+        <span><RichText :text="ios ? t('homeTipIos') : t('homeTipAndroid')" /></span>
       </aside>
+      <LanguagePicker />
     </div>
   </main>
 </template>
@@ -121,8 +119,8 @@ label {
   color: var(--text);
   font-size: 14px;
 }
-.tip b {
-  color: var(--text);
+.tip span strong {
+  font-size: inherit;
 }
 .hint {
   color: var(--muted);

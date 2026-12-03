@@ -9,6 +9,7 @@
  * The eligibility calls are POSTs but only read: the client asks them itself to grey out its play menu.
  */
 
+import type { MsgCode } from "./shared/messages";
 import type { LcuHttp } from "./lcu/http";
 import type { QueueOption } from "./shared/phone-api";
 import { URI, type RawLobby } from "./state/store";
@@ -39,18 +40,18 @@ export interface RawEligibility {
 const isId = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) < 100_000;
 
 /** Restriction codes (LolLobbyEligibilityRestrictionCode) in words, most common first. */
-const REASONS: [RegExp, string][] = [
-  [/^(QueueDisabled|QueueUnsupported|SeasonVersionLockout|UnsupportedClientPlatform)$/, "Turned off right now"],
-  [/^(TeamMaxSizeRestriction|TeamSizeRestriction|FullPartyUnranked|TooManyIncompleteSubteamsRestriction)$/, "Party too big for this mode"],
-  [/^TeamMinSizeRestriction$/, "Needs a bigger party"],
-  [/^(TeamDivisionRestriction|TeamSkillRestriction|TeamHighMMRMaxSizeRestriction|MmrStandardDeviationTooLarge|PlayerRankSoloOnlyRestriction)$/, "Party ranks too far apart"],
-  [/^(PlayerLevelRestriction|PlayerMinLevelRestriction)$/, "Level too low"],
-  [/^PlayerMaxLevelRestriction$/, "Level too high"],
-  [/^PlayerAvailableChampionRestriction$/, "Needs more champions"],
-  [/^(PrerequisiteQueuesNotPlayedRestriction|MinNormalGamesForRankedRestriction|LOLNewPlayerRestriction|TFTNewPlayerRestriction|PlayerTimePlayedRestriction)$/, "Play more games to unlock"],
-  [/^(PlayerDodgeRestriction|PlayerLeaverQueueLockoutRestriction|PlayerTimedRestriction|PlayerQueueSuspendedRestriction|PlayerRankedSuspensionRestriction|PlayerBannedRestriction|PlayerBingeRestriction|PlayerDisruptiveGameplayLockoutRestriction|PlayerReadyCheckFailRestriction|PlayerLeaverBustedRestriction)$/, "Locked by a penalty"],
-  [/^PlayerInGameRestriction$/, "Someone is in a game"],
-  [/^PlayerMinorRestriction$/, "Not available on this account"],
+const REASONS: [RegExp, MsgCode][] = [
+  [/^(QueueDisabled|QueueUnsupported|SeasonVersionLockout|UnsupportedClientPlatform)$/, "qTurnedOff"],
+  [/^(TeamMaxSizeRestriction|TeamSizeRestriction|FullPartyUnranked|TooManyIncompleteSubteamsRestriction)$/, "qPartyTooBig"],
+  [/^TeamMinSizeRestriction$/, "qNeedsBiggerParty"],
+  [/^(TeamDivisionRestriction|TeamSkillRestriction|TeamHighMMRMaxSizeRestriction|MmrStandardDeviationTooLarge|PlayerRankSoloOnlyRestriction)$/, "qRanksApart"],
+  [/^(PlayerLevelRestriction|PlayerMinLevelRestriction)$/, "qLevelLow"],
+  [/^PlayerMaxLevelRestriction$/, "qLevelHigh"],
+  [/^PlayerAvailableChampionRestriction$/, "qNeedsChampions"],
+  [/^(PrerequisiteQueuesNotPlayedRestriction|MinNormalGamesForRankedRestriction|LOLNewPlayerRestriction|TFTNewPlayerRestriction|PlayerTimePlayedRestriction)$/, "qPlayMore"],
+  [/^(PlayerDodgeRestriction|PlayerLeaverQueueLockoutRestriction|PlayerTimedRestriction|PlayerQueueSuspendedRestriction|PlayerRankedSuspensionRestriction|PlayerBannedRestriction|PlayerBingeRestriction|PlayerDisruptiveGameplayLockoutRestriction|PlayerReadyCheckFailRestriction|PlayerLeaverBustedRestriction)$/, "qPenalty"],
+  [/^PlayerInGameRestriction$/, "qSomeoneInGame"],
+  [/^PlayerMinorRestriction$/, "qAccount"],
 ];
 
 /**
@@ -59,7 +60,7 @@ const REASONS: [RegExp, string][] = [
  */
 const SOFT = /^QP|Warning|^PlayerNoRankedUpdatesDueToRankDisparity$/;
 
-function reasonFor(e: RawEligibility | undefined): string | null {
+function reasonFor(e: RawEligibility | undefined): MsgCode | null {
   if (!e || e.eligible !== false) return null;
   const codes = (Array.isArray(e.restrictions) ? e.restrictions : [])
     .map((r) => (typeof r?.restrictionCode === "string" ? r.restrictionCode : ""))
@@ -70,7 +71,7 @@ function reasonFor(e: RawEligibility | undefined): string | null {
     const hit = REASONS.find(([re]) => re.test(code));
     if (hit) return hit[1];
   }
-  return "Not available right now";
+  return "qUnavailable";
 }
 
 function groupOf(q: RawQueue): QueueOption["group"] {
@@ -120,8 +121,8 @@ export function deriveQueues(queues: RawQueue[] | null, eligibility: RawEligibil
     if (!name) continue;
     const sizes = Array.isArray(q.allowablePremadeSizes) ? q.allowablePremadeSizes.filter((n): n is number => Number.isInteger(n)) : [];
     let reason = reasonFor(byQueue.get(id));
-    if (!reason && q.queueAvailability === "DoesntMeetRequirements") reason = "Requirements not met";
-    if (!reason && partySize > 1 && sizes.length && !sizes.includes(partySize)) reason = "Party too big for this mode";
+    if (!reason && q.queueAvailability === "DoesntMeetRequirements") reason = "qRequirements";
+    if (!reason && partySize > 1 && sizes.length && !sizes.includes(partySize)) reason = "qPartyTooBig";
     out.push({ id, name, group: groupOf(q), canPick: !reason, reason });
   }
   return out.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || rank(a.id) - rank(b.id) || a.name.localeCompare(b.name));

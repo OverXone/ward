@@ -2,6 +2,7 @@
 import type { ReadyCheckView } from "@shared/phone-api";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { readyCheckAlert, stopVibration } from "../alerts";
+import { t } from "../i18n";
 import { app, readyCheckElapsed, run } from "../store";
 
 const props = defineProps<{ readyCheck: ReadyCheckView }>();
@@ -31,20 +32,20 @@ async function respond(accept: boolean) {
 <template>
   <main class="screen ready">
     <div class="center">
-      <p class="eyebrow">Match found</p>
+      <p class="eyebrow">{{ t("matchFound") }}</p>
       <h1 class="title big">
-        {{ response === "Accepted" ? "Accepted" : response === "Declined" ? "Declined" : "Ready?" }}
+        {{ response === "Accepted" ? t("accepted") : response === "Declined" ? t("declined") : t("ready") }}
       </h1>
-      <p class="sub" v-if="response === 'Accepted'">Waiting for the other players…</p>
-      <p class="sub mono" v-else-if="response === 'None'">{{ secondsLeft }} s left</p>
-      <p class="sub" v-if="response === 'None' && app.state?.autoAccept">Accepting automatically…</p>
+      <p class="sub" v-if="response === 'Accepted'">{{ t("waitingOthers") }}</p>
+      <p class="sub mono" v-else-if="response === 'None'">{{ t("secondsLeft", { n: secondsLeft }) }}</p>
+      <p class="sub" v-if="response === 'None' && app.state?.autoAccept">{{ t("acceptingAuto") }}</p>
       <div class="bar" role="progressbar" :aria-valuenow="readyCheck.timer" aria-valuemin="0" :aria-valuemax="READY_CHECK_SECONDS">
         <div class="fill" :style="{ width: progress + '%' }"></div>
       </div>
     </div>
     <div class="actions" v-if="response === 'None'">
-      <button class="btn btn-accept btn-huge accept" :disabled="busy" @click="respond(true)">Accept</button>
-      <button class="btn btn-danger decline" :disabled="busy" @click="respond(false)">Decline</button>
+      <button class="btn btn-accept btn-huge accept" :disabled="busy" @click="respond(true)">{{ t("accept") }}</button>
+      <button class="btn btn-danger decline" :disabled="busy" @click="respond(false)">{{ t("decline") }}</button>
     </div>
   </main>
 </template>

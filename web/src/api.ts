@@ -13,6 +13,7 @@ import type {
   SkinOption,
   SpellOption,
 } from "@shared/phone-api";
+import { t, tMsg } from "./i18n";
 
 // The key this phone got when it paired. The PC remembers it, so it keeps working after Ward restarts.
 const TOKEN_KEY = "ward.key";
@@ -62,11 +63,12 @@ export class UnauthorizedError extends Error {}
 async function errorMessage(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as ApiError;
+    if (body?.code) return tMsg({ code: body.code, params: body.params });
     if (body?.error) return body.error;
   } catch {
     // ignore
   }
-  return `Request failed (${res.status})`;
+  return t("requestFailed", { status: res.status });
 }
 
 /** Trades a typed code or the QR ticket for this phone's own key. Sends the old key along so the PC replaces it. */
@@ -78,7 +80,7 @@ export async function pair(secret: { code: string } | { ticket: string }): Promi
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   const body = (await res.json()) as { token?: string };
-  if (!body.token) throw new Error("Pairing failed");
+  if (!body.token) throw new Error(t("pairingFailed"));
   token = body.token;
   safeSet(TOKEN_KEY, body.token);
 }

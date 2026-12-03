@@ -10,6 +10,7 @@ import LoadoutBar from "../components/LoadoutBar.vue";
 import SwapRequests, { type SwapRequest } from "../components/SwapRequests.vue";
 import SwapSheet from "../components/SwapSheet.vue";
 import TeamColumn from "../components/TeamColumn.vue";
+import { displayName, t } from "../i18n";
 import { app, champSelectSecondsLeft, championName, run } from "../store";
 
 const props = defineProps<{ cs: ChampSelectView }>();
@@ -63,13 +64,16 @@ const teammateWants = computed(() => {
   return ids;
 });
 // League's pickable list keeps banned champions, so mark them (and locked-in ones) ourselves.
+type Reason = "teammate" | "picked" | "banned";
 const reasons = computed(() => {
-  if (mode.value === "ban") return new Map([...teammateWants.value].map((id) => [id, "Teammate's pick"]));
-  const why = new Map<number, string>();
-  for (const id of props.cs.lockedChampionIds) why.set(id, "Picked");
-  for (const id of [...props.cs.bans.myTeam, ...props.cs.bans.theirTeam]) why.set(id, "Banned");
+  if (mode.value === "ban") return new Map<number, Reason>([...teammateWants.value].map((id) => [id, "teammate"]));
+  const why = new Map<number, Reason>();
+  for (const id of props.cs.lockedChampionIds) why.set(id, "picked");
+  for (const id of [...props.cs.bans.myTeam, ...props.cs.bans.theirTeam]) why.set(id, "banned");
   return why;
 });
+const REASON_KEYS = { teammate: "reasonTeammate", picked: "reasonPicked", banned: "reasonBanned" } as const;
+const reasonLabels = computed(() => new Map([...reasons.value].map(([id, r]) => [id, t(REASON_KEYS[r])])));
 // Modes that offer each player only a few champions show just those, as big tiles.
 const choices = computed(() => props.cs.choices);
 const hasBench = computed(() => props.cs.bench !== null || !!props.cs.rerollsLeft);
@@ -116,42 +120,41 @@ const canLock = computed(() => !!props.cs.myTurn && serverSelected.value > 0 && 
 
 const headline = computed(() => {
   const cs = props.cs;
-  if (cs.myTurn) return cs.myTurn.type === "ban" ? "Your turn to ban" : "Your turn to pick";
-  if (choices.value.length && !cs.hasLockedPick) return "Choose your champion";
+  if (cs.myTurn) return cs.myTurn.type === "ban" ? t("yourTurnBan") : t("yourTurnPick");
+  if (choices.value.length && !cs.hasLockedPick) return t("chooseYourChampion");
   if (hasBench.value && cs.phase !== "GAME_STARTING") {
-    return me.value?.championId ? `You're playing ${championName(me.value.championId)}` : "Champion select";
+    return me.value?.championId ? t("youArePlaying", { name: championName(me.value.championId) }) : t("champSelect");
   }
   switch (cs.phase) {
     case "PLANNING":
-      return "Planning: pick what you'll play";
+      return t("planning");
     case "FINALIZATION":
-      return "Finalizing";
+      return t("finalizing");
     case "GAME_STARTING":
-      return "Game starting";
+      return t("gameStarting");
   }
   const allyActive = cs.myTeam.filter((p) => p.activeAction);
   const enemyActive = cs.theirTeam.filter((p) => p.activeAction);
-  const action = (allyActive[0] ?? enemyActive[0])?.activeAction;
-  const verb = action === "ban" ? "banning" : "picking";
-  if (allyActive.length && enemyActive.length) return `Everyone is ${verb}`;
-  if (allyActive.length === 1) return `${allyActive[0]!.name} is ${verb}`;
-  if (allyActive.length) return `Your team is ${verb}`;
-  if (enemyActive.length) return `Enemy team is ${verb}`;
-  return "Champion select";
+  const ban = (allyActive[0] ?? enemyActive[0])?.activeAction === "ban";
+  if (allyActive.length && enemyActive.length) return t(ban ? "everyoneBanning" : "everyonePicking");
+  if (allyActive.length === 1) return t(ban ? "playerBanning" : "playerPicking", { name: displayName(allyActive[0]!.name) });
+  if (allyActive.length) return t(ban ? "teamBanning" : "teamPicking");
+  if (enemyActive.length) return t(ban ? "enemyBanning" : "enemyPicking");
+  return t("champSelect");
 });
 
 const subline = computed(() => {
   const cs = props.cs;
-  if (cs.myTurn) return cs.myTurn.type === "ban" ? "Tap a champion, then confirm the ban." : "Tap a champion, then lock in.";
-  if (choices.value.length && !cs.hasLockedPick && !canChoose.value) return "League offers you these. Choose on your PC.";
+  if (cs.myTurn) return cs.myTurn.type === "ban" ? t("tapThenBan") : t("tapThenLock");
+  if (choices.value.length && !cs.hasLockedPick && !canChoose.value) return t("offeredChooseOnPc");
   if (hasBench.value && cs.phase !== "GAME_STARTING") {
-    if (cs.bench?.length) return cs.rerollsLeft ? "Swap with the bench or reroll below." : "Tap a bench champion below to swap.";
-    if (cs.rerollsLeft) return "Reroll below for a different champion.";
+    if (cs.bench?.length) return cs.rerollsLeft ? t("benchOrReroll") : t("tapBench");
+    if (cs.rerollsLeft) return t("rerollBelow");
   }
-  if (cs.canHoverIntent && cs.phase === "PLANNING") return "Bans start when the timer ends. This only shows your team your plan.";
-  if (cs.canHoverIntent) return "Tap to show your team what you'll play.";
-  if (cs.phase === "FINALIZATION") return cs.hasLockedPick ? "Set your spells and skin below; runes on your PC." : "";
-  if (cs.hasLockedPick) return "You're locked in. Set your spells and skin below.";
+  if (cs.canHoverIntent && cs.phase === "PLANNING") return t("planningNote");
+  if (cs.canHoverIntent) return t("showIntent");
+  if (cs.phase === "FINALIZATION") return cs.hasLockedPick ? t("finalizationLocked") : "";
+  if (cs.hasLockedPick) return t("lockedIn");
   return "";
 });
 
@@ -182,7 +185,7 @@ watch(hurry, (now, before) => {
       <div class="ban-row">
         <ChampIcon v-for="(id, i) in cs.bans.myTeam" :key="'a' + i" :id="id" :size="28" banned />
       </div>
-      <span class="ban-label">Bans</span>
+      <span class="ban-label">{{ t("bans") }}</span>
       <div class="ban-row right">
         <ChampIcon v-for="(id, i) in cs.bans.theirTeam" :key="'e' + i" :id="id" :size="28" banned />
       </div>
@@ -229,19 +232,19 @@ watch(hurry, (now, before) => {
       :enabled="enabled"
       :selected="selected"
       :mode="mode"
-      :reasons="reasons"
+      :reasons="reasonLabels"
       @choose="choose"
     />
 
     <div v-if="cs.myTurn" class="action-bar">
       <ChampIcon :id="serverSelected" :size="52" />
       <button class="btn btn-huge lock" :class="cs.myTurn.type === 'ban' ? 'btn-danger' : 'btn-accept'" :disabled="!canLock" @click="lock">
-        <template v-if="busy">{{ cs.myTurn.type === "ban" ? "Banning" : "Locking in" }} {{ championName(serverSelected) }}…</template>
-        <template v-else-if="!serverSelected">{{ cs.myTurn.type === "ban" ? "Choose a ban" : "Choose a champion" }}</template>
-        <template v-else-if="blocked === 'Banned'">{{ championName(serverSelected) }} is banned</template>
-        <template v-else-if="blocked === 'Picked'">{{ championName(serverSelected) }} is taken</template>
-        <template v-else-if="blocked">A teammate wants {{ championName(serverSelected) }}</template>
-        <template v-else>{{ cs.myTurn.type === "ban" ? "Ban" : "Lock in" }} {{ championName(serverSelected) }}</template>
+        <template v-if="busy">{{ t(cs.myTurn.type === "ban" ? "banningChampion" : "lockingInChampion", { name: championName(serverSelected) }) }}</template>
+        <template v-else-if="!serverSelected">{{ cs.myTurn.type === "ban" ? t("chooseBan") : t("chooseChampion") }}</template>
+        <template v-else-if="blocked === 'banned'">{{ t("isBanned", { name: championName(serverSelected) }) }}</template>
+        <template v-else-if="blocked === 'picked'">{{ t("isTaken", { name: championName(serverSelected) }) }}</template>
+        <template v-else-if="blocked">{{ t("teammateWants", { name: championName(serverSelected) }) }}</template>
+        <template v-else>{{ t(cs.myTurn.type === "ban" ? "banChampion" : "lockInChampion", { name: championName(serverSelected) }) }}</template>
       </button>
     </div>
   </main>

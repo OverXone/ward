@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
 import InvitationCards from "./components/InvitationCards.vue";
+import LanguagePicker from "./components/LanguagePicker.vue";
 import ModeSheet from "./components/ModeSheet.vue";
 import ChampSelectScreen from "./screens/ChampSelectScreen.vue";
 import LobbyScreen from "./screens/LobbyScreen.vue";
@@ -8,6 +9,7 @@ import PairScreen from "./screens/PairScreen.vue";
 import QueueScreen from "./screens/QueueScreen.vue";
 import ReadyCheckScreen from "./screens/ReadyCheckScreen.vue";
 import StatusScreen from "./screens/StatusScreen.vue";
+import { t } from "./i18n";
 import { app, unpairPhone } from "./store";
 import { keepAwake } from "./wake";
 
@@ -20,36 +22,36 @@ type View =
   | { kind: "champ" };
 
 const view = computed<View>(() => {
-  if (app.pairing) return { kind: "status", title: "Signing in…", spinner: true };
+  if (app.pairing) return { kind: "status", title: t("signingIn"), spinner: true };
   if (!app.paired) return { kind: "pair" };
   const s = app.state;
-  if (!s) return { kind: "status", title: "Connecting to your PC…", sub: "Make sure Ward is running and you're on the same Wi-Fi. If the Ward window says the PC's address changed, scan its QR code.", spinner: true };
+  if (!s) return { kind: "status", title: t("connecting"), sub: t("connectingSub"), spinner: true };
   if (s.lcu !== "connected")
-    return { kind: "status", title: "Waiting for League", sub: "Start the League of Legends client on your PC.", spinner: true };
+    return { kind: "status", title: t("waitingLeague"), sub: t("waitingLeagueSub"), spinner: true };
   if (s.readyCheck?.state === "InProgress") return { kind: "ready" };
   switch (s.phase) {
     case "ChampSelect":
-      return s.champSelect ? { kind: "champ" } : { kind: "status", title: "Champion select", spinner: true };
+      return s.champSelect ? { kind: "champ" } : { kind: "status", title: t("champSelect"), spinner: true };
     case "Lobby":
       return { kind: "lobby" };
     case "Matchmaking":
       return { kind: "queue" };
     case "ReadyCheck":
-      return { kind: "status", title: "Match found", spinner: true };
+      return { kind: "status", title: t("matchFound"), spinner: true };
     case "GameStart":
     case "InProgress":
-      if (s.game === "loading") return { kind: "status", title: "Loading into game", sub: "Your game starts once everyone has loaded in.", spinner: true };
-      return { kind: "status", title: "Game in progress", sub: "Good luck, have fun!", emoji: "⚔️" };
+      if (s.game === "loading") return { kind: "status", title: t("loadingGame"), sub: t("loadingGameSub"), spinner: true };
+      return { kind: "status", title: t("inGame"), sub: t("glhf"), emoji: "⚔️" };
     case "Reconnect":
-      return { kind: "status", title: "Game in progress", sub: "Good luck, have fun!", emoji: "⚔️" };
+      return { kind: "status", title: t("inGame"), sub: t("glhf"), emoji: "⚔️" };
     case "WaitingForStats":
     case "PreEndOfGame":
     case "EndOfGame":
-      return { kind: "status", title: "Game over", sub: "Head back to the lobby on your PC to play again.", emoji: "🏁" };
+      return { kind: "status", title: t("gameOver"), sub: t("gameOverSub"), emoji: "🏁" };
     case null:
-      return { kind: "status", title: "League is starting…", spinner: true };
+      return { kind: "status", title: t("leagueStarting"), spinner: true };
     case "None":
-      return { kind: "status", title: "Not in a lobby", sub: "Pick a game mode to open a lobby, or open one on your PC.", emoji: "🎮" };
+      return { kind: "status", title: t("notInLobby"), sub: t("notInLobbySub"), emoji: "🎮" };
     default:
       return { kind: "status", title: String(s.phase), emoji: "⏳" };
   }
@@ -72,12 +74,12 @@ const choosingMode = ref(false);
 
 // Offered on the calm status screens (not mid champ select), where a stray tap can't cost anything.
 async function unpair() {
-  if (window.confirm("Unpair this phone? The PC forgets it, and you'll need to scan the QR code or enter a code again.")) await unpairPhone();
+  if (window.confirm(t("unpairConfirm"))) await unpairPhone();
 }
 </script>
 
 <template>
-  <div v-if="reconnecting" class="banner" role="status">Reconnecting to your PC…</div>
+  <div v-if="reconnecting" class="banner" role="status">{{ t("reconnecting") }}</div>
   <InvitationCards
     v-if="view.kind !== 'pair' && app.state?.lcu === 'connected' && app.state.invitations?.length"
     :invitations="app.state.invitations"
@@ -85,8 +87,9 @@ async function unpair() {
   />
   <PairScreen v-if="view.kind === 'pair'" />
   <StatusScreen v-else-if="view.kind === 'status'" :title="view.title" :sub="view.sub" :spinner="view.spinner" :emoji="view.emoji">
-    <button v-if="noLobby" class="btn btn-accept open-lobby" type="button" @click="choosingMode = true">Choose a game mode</button>
-    <button v-if="app.paired && !app.pairing" class="unpair" type="button" @click="unpair">Unpair this phone</button>
+    <button v-if="noLobby" class="btn btn-accept open-lobby" type="button" @click="choosingMode = true">{{ t("chooseMode") }}</button>
+    <button v-if="app.paired && !app.pairing" class="unpair" type="button" @click="unpair">{{ t("unpair") }}</button>
+    <LanguagePicker />
   </StatusScreen>
   <ModeSheet v-if="choosingMode && noLobby" :current-id="null" :party-size="1" @close="choosingMode = false" />
   <LobbyScreen v-else-if="view.kind === 'lobby'" :lobby="app.state!.lobby" />

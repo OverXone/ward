@@ -1,22 +1,14 @@
 <script setup lang="ts">
 import { PICKABLE_ROLES, type Role } from "@shared/phone-api";
 import { ref } from "vue";
+import { roleName, t } from "../i18n";
 import { run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 
 /** My first and second role in the lobby, each opening a sheet with the six choices. */
 const props = defineProps<{ roles: [Role, Role] }>();
 
-const LABELS: Record<Role, string> = {
-  TOP: "Top",
-  JUNGLE: "Jungle",
-  MIDDLE: "Mid",
-  BOTTOM: "Bot",
-  UTILITY: "Support",
-  FILL: "Fill",
-  UNSELECTED: "Choose",
-};
-const SLOTS = ["First role", "Second role"] as const;
+const slotName = (at: 0 | 1) => (at === 0 ? t("firstRole") : t("secondRole"));
 
 const slot = ref<0 | 1 | null>(null);
 const busy = ref(false);
@@ -48,13 +40,13 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
 </script>
 
 <template>
-  <section class="roles" aria-label="Your roles">
+  <section class="roles" :aria-label="t('yourRoles')">
     <button v-for="at in [0, 1] as const" :key="at" class="role" :class="{ empty: roles[at] === 'UNSELECTED' }" :disabled="at === 1 && !secondOpen()" @click="slot = at">
-      <span class="label">{{ SLOTS[at] }}</span>
-      <span class="value">{{ at === 1 && roles[0] === "FILL" ? "Not needed" : LABELS[roles[at]] }}</span>
+      <span class="label">{{ slotName(at) }}</span>
+      <span class="value">{{ at === 1 && roles[0] === "FILL" ? t("notNeeded") : roleName(roles[at]) }}</span>
     </button>
   </section>
-  <BottomSheet v-if="slot !== null" :title="SLOTS[slot]" doneLabel="Cancel" @close="slot = null">
+  <BottomSheet v-if="slot !== null" :title="slotName(slot)" :done-label="t('cancel')" @close="slot = null">
     <div class="grid">
       <button
         v-for="r in PICKABLE_ROLES"
@@ -64,8 +56,8 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
         :disabled="busy || (slot === 1 && r === roles[0] && roles[1] === 'UNSELECTED')"
         @click="choose(r)"
       >
-        {{ LABELS[r] }}
-        <span v-if="roles[1 - slot] === r" class="hint">{{ slot === 0 ? "your second" : "your first" }}</span>
+        {{ roleName(r) }}
+        <span v-if="roles[1 - slot] === r" class="hint">{{ slot === 0 ? t("yourSecond") : t("yourFirst") }}</span>
       </button>
     </div>
   </BottomSheet>

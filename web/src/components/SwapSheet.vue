@@ -2,7 +2,8 @@
 import { SWAP_KINDS, type ChampSelectPlayer, type SwapKind } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import { run } from "../store";
-import { SWAP_TITLES, swapOutcome } from "../swaps";
+import { displayName, t } from "../i18n";
+import { swapOutcome, swapTitle } from "../swaps";
 
 const props = defineProps<{ player: ChampSelectPlayer; me: ChampSelectPlayer | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -20,14 +21,14 @@ async function request(kind: SwapKind) {
 
 <template>
   <div class="backdrop" @click.self="emit('close')">
-    <section class="sheet" role="dialog" aria-modal="true" :aria-label="`Swap with ${player.name}`">
-      <h2 class="title">Swap with {{ player.name }}</h2>
-      <p v-if="!offers.length" class="none">No swaps with {{ player.name }} right now.</p>
+    <section class="sheet" role="dialog" aria-modal="true" :aria-label="t('swapWith', { name: displayName(player.name) })">
+      <h2 class="title">{{ t("swapWith", { name: displayName(player.name) }) }}</h2>
+      <p v-if="!offers.length" class="none">{{ t("noSwaps", { name: displayName(player.name) }) }}</p>
       <button v-for="k in offers" :key="k" class="offer" :disabled="busy" @click="request(k)">
-        <span class="offer-title">{{ SWAP_TITLES[k] }}</span>
+        <span class="offer-title">{{ swapTitle(k) }}</span>
         <span class="offer-sub">{{ swapOutcome(k, me, player) }}</span>
       </button>
-      <button class="btn btn-ghost close" @click="emit('close')">Close</button>
+      <button class="btn btn-ghost close" @click="emit('close')">{{ t("close") }}</button>
     </section>
   </div>
 </template>

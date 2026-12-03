@@ -17,7 +17,8 @@ import { bearerToken, type FailureLimiter, type Pairing } from "./auth";
 import { phoneName, type Devices, type Phone } from "./devices";
 import { isPrivateIPv4, normalizeRemote } from "./net";
 import { cleanPrepickList, isPrepickRole } from "../prepicks";
-import type { PrepickList, PrepickRole } from "../shared/phone-api";
+import { english, MESSAGES, type Msg, type MsgCode } from "../shared/messages";
+import type { ApiError, PrepickList, PrepickRole } from "../shared/phone-api";
 
 export interface ServerDeps {
   host: string;
@@ -87,8 +88,11 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(data);
 }
 
-function sendError(res: http.ServerResponse, status: number, message: string): void {
-  sendJson(res, status, { error: message });
+/** An error for the phone: English text, or a message code it translates (the English goes along as a fallback). */
+function sendError(res: http.ServerResponse, status: number, what: string | MsgCode | Msg | null, fallback?: string): void {
+  const msg = what === null || (typeof what === "string" && !Object.hasOwn(MESSAGES, what)) ? null : typeof what === "string" ? { code: what as MsgCode } : what;
+  const body: ApiError = msg ? { error: english(msg), ...msg } : { error: fallback ?? (what as string) };
+  sendJson(res, status, body);
 }
 
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
@@ -126,7 +130,7 @@ export function createRequestHandler(deps: ServerDeps) {
   const host = expectedHost(deps);
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, ip: string): Promise<void> {
-    if (deps.limiter.isLocked(ip)) return sendError(res, 429, "Too many failed attempts, wait a minute");
+    if (deps.limiter.isLocked(ip)) return sendError(res, 429, "tooManyAttempts");
 
     // Pairing: the only unauthenticated API route. A QR ticket or a typed code buys a key for this phone.
     if (path === "/api/pair") {
@@ -148,9 +152,7 @@ export function createRequestHandler(deps: ServerDeps) {
       return sendError(
         res,
         401,
-        viaQr
-          ? "This QR code was already used. Press Enter in the Ward window for a new one."
-          : "Wrong or expired code. Press Enter in the Ward window for a new one.",
+        viaQr ? "qrUsed" : "codeWrong",
       );
     }
 
@@ -175,25 +177,25 @@ export function createRequestHandler(deps: ServerDeps) {
       if (path === "/api/state") return sendJson(res, 200, deps.store.state);
       if (path === "/api/champions") {
         const list = await deps.champions.list();
-        return list ? sendJson(res, 200, list) : sendError(res, 503, "League client not connected");
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "lcuNotConnected");
       }
       if (path === "/api/spells") {
         const list = await deps.loadout.availableSpells();
-        return list ? sendJson(res, 200, list) : sendError(res, 503, "League client not connected");
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "lcuNotConnected");
       }
       if (path === "/api/skins") {
         const list = await deps.loadout.availableSkins();
-        return list ? sendJson(res, 200, list) : sendError(res, 503, "League client not connected");
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "lcuNotConnected");
       }
       if (path === "/api/friends") {
         const http = deps.getLcu();
         const list = http ? await listFriends(http, deps.store.handles) : null;
-        return list ? sendJson(res, 200, list) : sendError(res, 503, "Couldn't read your friends list from League");
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "friendsUnreadable");
       }
       if (path === "/api/queues") {
         const http = deps.getLcu();
         const list = http ? await listQueues(http) : null;
-        return list ? sendJson(res, 200, list) : sendError(res, 503, "Couldn't read the game modes from League");
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "modesUnreadable");
       }
       const image = /^\/api\/(spell|skin)s\/(\d{1,9})\/image$/.exec(path);
       if (image) {
@@ -231,6 +233,7 @@ export function createRequestHandler(deps: ServerDeps) {
       if (keys !== "bans,pickBans,picks,role" || !isPrepickRole(body?.role)) return sendError(res, 400, "Send role, picks, pickBans and bans");
       const list = cleanPrepickList(body);
       if (typeof list === "string") return sendError(res, 400, list);
+      if ("text" in list) return sendError(res, 400, null, list.text);
       if (!deps.setPrepicks) return sendError(res, 404, "not found");
       deps.setPrepicks(body.role, list);
       res.writeHead(204, { "Cache-Control": "no-store" });
@@ -254,7 +257,7 @@ export function createRequestHandler(deps: ServerDeps) {
       } catch (e) {
         if (e instanceof ActionError) {
           log.info(`Action ${name} rejected: ${e.message}`);
-          return sendError(res, e.status, e.message);
+          return sendError(res, e.status, e.msg, e.message);
         }
         throw e;
       }

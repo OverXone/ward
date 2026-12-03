@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChampSelectPlayer } from "@shared/phone-api";
-import { POSITION_NAMES } from "../swaps";
+import { displayName, roleName, t } from "../i18n";
 import ChampIcon from "./ChampIcon.vue";
 
 defineProps<{ players: ChampSelectPlayer[]; side: "ally" | "enemy" }>();
@@ -17,17 +17,17 @@ const canOffer = (p: ChampSelectPlayer) => Object.values(p.swaps).includes("avai
         :is="canOffer(p) ? 'button' : 'div'"
         class="player"
         :class="{ me: p.isMe, active: !!p.activeAction, banning: p.activeAction === 'ban', swappable: canOffer(p) }"
-        :aria-label="canOffer(p) ? `Swap with ${p.name}` : undefined"
+        :aria-label="canOffer(p) ? t('swapWith', { name: displayName(p.name) }) : undefined"
         @click="canOffer(p) && emit('select', p)"
       >
         <ChampIcon :id="p.championId || p.pickIntentId" :size="40" :faded="!p.championId && !!p.pickIntentId" />
         <div class="info">
-          <span class="name">{{ p.name }}</span>
+          <span class="name">{{ displayName(p.name) }}</span>
           <span class="meta">
-            <template v-if="POSITION_NAMES[p.position]">{{ POSITION_NAMES[p.position] }}</template>
+            <template v-if="roleName(p.position)">{{ roleName(p.position) }}</template>
             <template v-if="p.activeAction">
-              <template v-if="POSITION_NAMES[p.position]"> · </template>
-              <span class="doing">{{ p.activeAction === "ban" ? "Banning…" : "Picking…" }}</span>
+              <template v-if="roleName(p.position)"> · </template>
+              <span class="doing">{{ p.activeAction === "ban" ? t("banning") : t("picking") }}</span>
             </template>
           </span>
         </div>

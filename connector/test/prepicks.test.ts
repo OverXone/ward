@@ -81,11 +81,11 @@ describe("pre-pick lists", () => {
 
   it("checks a role's lists from the phone", () => {
     expect(cleanPrepickList({ picks: [1, 2], pickBans: [[3], []], bans: [4] })).toEqual({ picks: [1, 2], pickBans: [[3], []], bans: [4] });
-    expect(cleanPrepickList({ picks: [1, 2], pickBans: [[3]], bans: [] })).toMatch(/one ban list per pick/);
-    expect(cleanPrepickList({ picks: [1], pickBans: [[1]], bans: [] })).toMatch(/its own bans/);
-    expect(cleanPrepickList({ picks: [1], pickBans: [[2, 3, 4, 5]], bans: [] })).toMatch(/Up to 3/);
-    expect(cleanPrepickList({ picks: [1], pickBans: [[]], bans: [1] })).toMatch(/both a pick and a ban/);
-    expect(cleanPrepickList({ picks: [1], bans: [] })).toMatch(/Up to 3/);
+    expect(cleanPrepickList({ picks: [1, 2], pickBans: [[3]], bans: [] })).toEqual({ text: "Send one ban list per pick" });
+    expect(cleanPrepickList({ picks: [1], pickBans: [[1]], bans: [] })).toBe("prepickOwnBan");
+    expect(cleanPrepickList({ picks: [1], pickBans: [[2, 3, 4, 5]], bans: [] })).toBe("prepickLimit");
+    expect(cleanPrepickList({ picks: [1], pickBans: [[]], bans: [1] })).toBe("prepickBoth");
+    expect(cleanPrepickList({ picks: [1], bans: [] })).toBe("prepickLimit");
   });
 
   it("bans for the pick I intend first, then the role's bans", () => {

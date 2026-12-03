@@ -5,6 +5,7 @@
  * Copyright (c) 2017 Thijs Molendijk, MIT License. See NOTICE.
  */
 
+import { PLACEHOLDER_NAMES } from "../shared/messages";
 import { benchAllowed } from "../ownership";
 import type { ActionType, ChampSelectPlayer, ChampSelectView, SwapKind, SwapState } from "../shared/phone-api";
 
@@ -276,7 +277,13 @@ function toPlayer(
   const isBot = m.playerType === "BOT";
   return {
     cellId: m.cellId,
-    name: isMe ? "You" : friendly && gameName ? gameName.slice(0, 32) : isBot ? "Bot" : `${friendly ? "Ally" : "Enemy"} ${index + 1}`,
+    name: isMe
+      ? PLACEHOLDER_NAMES.you
+      : friendly && gameName
+        ? gameName.slice(0, 32)
+        : isBot
+          ? PLACEHOLDER_NAMES.bot
+          : `${friendly ? PLACEHOLDER_NAMES.ally : PLACEHOLDER_NAMES.enemy} ${index + 1}`,
     position: typeof m.assignedPosition === "string" ? m.assignedPosition.toLowerCase() : "",
     championId: m.championId > 0 ? m.championId : 0,
     pickIntentId: (m.championPickIntent ?? 0) > 0 ? (m.championPickIntent as number) : 0,

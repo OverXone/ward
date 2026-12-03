@@ -2,6 +2,7 @@
 import type { ChampionSummary } from "@shared/phone-api";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { favorites, toggleFavorite } from "../favorites";
+import { t } from "../i18n";
 import { showToast } from "../store";
 import ChampIcon from "./ChampIcon.vue";
 
@@ -47,7 +48,7 @@ function pressStart(id: number, name: string) {
     } catch {
       // unsupported
     }
-    showToast(on ? `${name} added to favorites` : `${name} removed from favorites`, "info");
+    showToast(t(on ? "favoriteAdded" : "favoriteRemoved", { name }), "info");
   }, LONG_PRESS_MS);
 }
 
@@ -72,14 +73,14 @@ onBeforeUnmount(pressEnd);
       <input
         v-model="search"
         type="search"
-        :placeholder="mode === 'ban' ? 'Search a champion to ban' : 'Search champions'"
+        :placeholder="mode === 'ban' ? t('searchBan') : t('searchPick')"
         autocomplete="off"
         autocorrect="off"
         spellcheck="false"
         enterkeyhint="search"
       />
     </div>
-    <p v-if="mode === 'pick' && !favorites.size && filtered.available.length" class="hint">Tip: long-press a champion to pin it to the top.</p>
+    <p v-if="mode === 'pick' && !favorites.size && filtered.available.length" class="hint">{{ t("favoriteTip") }}</p>
     <div class="grid">
       <button
         v-for="c in filtered.available"
@@ -95,17 +96,17 @@ onBeforeUnmount(pressEnd);
         @contextmenu.prevent
       >
         <ChampIcon :id="c.id" :size="64" />
-        <span v-if="favorites.has(c.id)" class="fav" aria-label="Favorite">★</span>
+        <span v-if="favorites.has(c.id)" class="fav" :aria-label="t('favorite')">★</span>
         <span class="cname">{{ c.name }}</span>
       </button>
       <button v-for="c in filtered.unavailable" :key="'u' + c.id" class="cell unavailable" disabled>
         <ChampIcon :id="c.id" :size="64" banned />
         <span class="cname">{{ c.name }}</span>
-        <span class="why">{{ reasons?.get(c.id) ?? (mode === "ban" ? "Can't ban" : "Not owned or taken") }}</span>
+        <span class="why">{{ reasons?.get(c.id) ?? (mode === "ban" ? t("cantBan") : t("notOwnedOrTaken")) }}</span>
       </button>
     </div>
     <p v-if="!filtered.available.length && !filtered.unavailable.length" class="none">
-      {{ !champions.length ? "Loading champions…" : search ? "No champion matches." : "No champions available." }}
+      {{ !champions.length ? t("loadingChampions") : search ? t("noChampionMatches") : t("noChampionsAvailable") }}
     </p>
   </section>
 </template>
