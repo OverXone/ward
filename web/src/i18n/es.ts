@@ -276,7 +276,12 @@ export const es: Dict = {
   prepickFor: (p) => `Preselección para ${p.role}`,
   banWhenPlaying: (p) => `Baneo al jugar con ${p.name}`,
   otherBanFor: (p) => `Otro baneo para ${p.role}`,
-  prepickNote: "Ward los marca por ti en la selección de campeón. Confirmarlo lo haces tú.",
+  prepickNote: "Ward los marca por ti en la selección de campeón.",
+  autoLockHeading: "Confirmar por mí",
+  autoLockPick: "Confirmar mi campeón",
+  autoLockBan: "Confirmar mi baneo",
+  autoLockHint: (p) =>
+    `Cuando queden ${p.seconds} segundos de tu turno, si sigue siendo el que marcó Ward. Un campeón que elijas tú nunca se confirma por ti.`,
   role: "Posición",
   roleIsSet: "(configurada)",
   anyRoleNote: "Se usa en selección a ciegas, y después de los campeones de cada posición.",
@@ -294,6 +299,13 @@ export const es: Dict = {
   otherBansNote: "Cuando juegas con un campeón que no está arriba, o después de los baneos de ese campeón.",
   addBan: "Añadir un baneo",
   tryNext: "Si uno está baneado o elegido, Ward prueba con el siguiente.",
+
+  // confirmar automáticamente, en la selección de campeón
+  autoLockArmedPick: (p) => `Ward lo confirma cuando queden ${p.seconds} s`,
+  autoLockArmedBan: (p) => `Ward lo banea cuando queden ${p.seconds} s`,
+  autoLockSkip: "Esta partida no",
+  autoLockSkipped: "Sin confirmar automático en esta partida",
+  autoLockResume: "Volver a activar",
 };
 
 /** What the PC app says (see connector/src/shared/messages.ts). */

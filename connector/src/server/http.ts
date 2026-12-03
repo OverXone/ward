@@ -18,7 +18,7 @@ import { phoneName, type Devices, type Phone } from "./devices";
 import { isPrivateIPv4, normalizeRemote } from "./net";
 import { cleanPrepickList, isPrepickRole } from "../prepicks";
 import { english, MESSAGES, type Msg, type MsgCode } from "../shared/messages";
-import type { ApiError, PrepickList, PrepickRole } from "../shared/phone-api";
+import type { ApiError, AutoLockSetting, PrepickList, PrepickRole } from "../shared/phone-api";
 
 export interface ServerDeps {
   host: string;
@@ -37,6 +37,10 @@ export interface ServerDeps {
   setAutoAccept?: (on: boolean) => void;
   /** Saves one role's pre-picks and pre-bans (see prepicks.ts). */
   setPrepicks?: (role: PrepickRole, list: PrepickList) => void;
+  /** Saves the auto-lock switches (see prepicks.ts). */
+  setAutoLock?: (setting: AutoLockSetting) => void;
+  /** Turns auto-lock off (or back on) for this champ select only. */
+  skipAutoLock?: (skip: boolean) => void;
 }
 
 const MAX_BODY = 1024;
@@ -222,6 +226,28 @@ export function createRequestHandler(deps: ServerDeps) {
       if (keys.length !== 1 || keys[0] !== "on" || typeof body?.on !== "boolean") return sendError(res, 400, "on must be true or false");
       if (!deps.setAutoAccept) return sendError(res, 404, "not found");
       deps.setAutoAccept(body.on);
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/settings/auto-lock") {
+      const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+      const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort().join(",") : "";
+      if (keys !== "ban,pick" || typeof body?.pick !== "boolean" || typeof body.ban !== "boolean") return sendError(res, 400, null, "pick and ban must be true or false");
+      if (!deps.setAutoLock) return sendError(res, 404, "not found");
+      deps.setAutoLock({ pick: body.pick, ban: body.ban });
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/settings/auto-lock/skip") {
+      const body = (await readJsonBody(req)) as { skip?: unknown } | undefined;
+      const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      if (keys.length !== 1 || keys[0] !== "skip" || typeof body?.skip !== "boolean") return sendError(res, 400, null, "skip must be true or false");
+      if (!deps.skipAutoLock) return sendError(res, 404, "not found");
+      deps.skipAutoLock(body.skip);
       res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;

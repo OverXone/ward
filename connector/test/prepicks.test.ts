@@ -26,12 +26,14 @@ function prepicks(mid: Lists, any: Lists = {}): Prepicks {
   return p;
 }
 
-async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string | null } = {}) {
+async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string | null; refuseLock?: boolean } = {}) {
   const store = new Store();
   store.setLcuStatus("connected");
   store.attach({ getOrNull: async (p: string) => (p === URI.phase ? "ChampSelect" : null) } as unknown as LcuHttp);
   await flush();
   const hovered: number[] = [];
+  /** The champion on my active action each time Ward locked in. */
+  const locked: number[] = [];
   const picker = new Prepicker({
     file: opts.file ?? null,
     store,
@@ -39,13 +41,19 @@ async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string |
       if (opts.refuse?.includes(id)) throw new Error("That champion isn't pickable");
       hovered.push(id);
     },
+    lock: async () => {
+      const s = store.session!;
+      const mine = s.actions.flat().find((a) => a.actorCellId === 2 && a.isInProgress && !a.completed);
+      locked.push(mine?.championId ?? -1);
+      if (opts.refuseLock) throw new Error("League refused");
+    },
   });
   for (const role of Object.keys(lists) as (keyof Prepicks)[]) if (lists[role].picks.length || lists[role].bans.length) picker.set(role, lists[role]);
   const show = async (s: LcuSession) => {
     store.handleEvent(event(URI.session, structuredClone(s)));
     await flush();
   };
-  return { store, picker, hovered, show };
+  return { store, picker, hovered, locked, show };
 }
 
 /** My (cell 2) pick action in the draft fixture. */
@@ -196,6 +204,114 @@ describe("Prepicker", () => {
       writeFileSync(file, JSON.stringify({ version: 1, roles: { TOP: { picks: [86, 24], bans: [157] } } }));
       const third = await setup(emptyPrepicks(), { file });
       expect(third.picker.prepicks.TOP).toEqual({ picks: [86, 24], pickBans: [[], []], bans: [157] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("auto-lock", () => {
+  /** Real timers: the lock fires after (time left - margin), so short turns lock right away. */
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    await flush();
+  };
+  /** My pick turn with `left` ms to go, Ward's hover (61) already showing on it. */
+  async function pickTurn(show: (s: LcuSession) => Promise<void>, left: number, hovered = 61) {
+    const s = advanceTo(draftSession(), 4); // cells 1 and 2 pick now
+    s.timer!.adjustedTimeLeftInPhase = left;
+    await show(s); // Ward hovers 61
+    myPick(s).championId = hovered;
+    await show(s);
+    return s;
+  }
+
+  it("is off until I turn it on", async () => {
+    const { locked, show, store } = await setup(prepicks({ picks: [61] }));
+    await pickTurn(show, 2000);
+    await settle();
+    expect(locked).toEqual([]);
+    expect(store.state.autoLock).toEqual({ pick: false, ban: false, skipped: false, armed: false });
+  });
+
+  it("locks in Ward's pick when my turn is almost over", async () => {
+    const { picker, locked, show, store } = await setup(prepicks({ picks: [61] }));
+    picker.setAutoLock({ pick: true, ban: false });
+    const s = await pickTurn(show, 20_000);
+    await settle();
+    expect(locked).toEqual([]); // plenty of time left: I can still change it
+    expect(store.state.autoLock.armed).toBe(true);
+    s.timer!.adjustedTimeLeftInPhase = 2500;
+    await show(s);
+    await settle();
+    expect(locked).toEqual([61]);
+    picker.close();
+  });
+
+  it("switches picks and bans apart", async () => {
+    const { picker, locked, show } = await setup(prepicks({ picks: [61], bans: [30] }));
+    picker.setAutoLock({ pick: false, ban: true });
+    await pickTurn(show, 2000);
+    await settle();
+    expect(locked).toEqual([]);
+
+    const b = advanceTo(draftSession(), 0);
+    b.timer!.adjustedTimeLeftInPhase = 2000;
+    await show(b); // Ward hovers 30
+    myBan(b).championId = 30;
+    await show(b);
+    await settle();
+    expect(locked).toEqual([30]);
+  });
+
+  it("never locks a champion I hovered myself", async () => {
+    const { picker, locked, show, store } = await setup(prepicks({ picks: [61] }));
+    picker.setAutoLock({ pick: true, ban: true });
+    await pickTurn(show, 2000, 77);
+    await settle();
+    expect(locked).toEqual([]);
+    expect(store.state.autoLock.armed).toBe(false);
+  });
+
+  it("can be turned off for one champ select, and is back in the next", async () => {
+    const { picker, locked, show, store } = await setup(prepicks({ picks: [61] }));
+    picker.setAutoLock({ pick: true, ban: false });
+    const s = await pickTurn(show, 20_000);
+    picker.skipThisGame(true);
+    expect(store.state.autoLock).toMatchObject({ skipped: true, armed: false });
+    s.timer!.adjustedTimeLeftInPhase = 2000;
+    await show(s);
+    await settle();
+    expect(locked).toEqual([]);
+
+    store.handleEvent({ uri: URI.session, eventType: "Delete", data: null });
+    await flush();
+    expect(store.state.autoLock.skipped).toBe(false);
+    expect(picker.autoLockSetting).toEqual({ pick: true, ban: false });
+  });
+
+  it("tries each action once: if League refuses, it's my tap", async () => {
+    const { picker, locked, show } = await setup(prepicks({ picks: [61] }), { refuseLock: true });
+    picker.setAutoLock({ pick: true, ban: false });
+    const s = await pickTurn(show, 2000);
+    await settle();
+    await show(s);
+    await settle();
+    expect(locked).toEqual([61]);
+  });
+
+  it("is saved with the lists", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ward-autolock-"));
+    try {
+      const file = path.join(dir, "prepicks.json");
+      const first = await setup(prepicks({ picks: [61] }), { file });
+      first.picker.setAutoLock({ pick: true, ban: false });
+      first.picker.close();
+      expect(JSON.parse(readFileSync(file, "utf8")).autoLock).toEqual({ pick: true, ban: false });
+      const second = await setup(emptyPrepicks(), { file });
+      expect(second.picker.autoLockSetting).toEqual({ pick: true, ban: false });
+      expect(second.store.state.autoLock.pick).toBe(true);
+      second.picker.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

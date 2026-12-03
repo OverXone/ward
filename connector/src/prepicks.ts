@@ -1,6 +1,6 @@
 /**
  * Pre-picks and pre-bans: champions I choose per role in the lobby, which Ward hovers for me in
- * champ select. Ward never locks them in; that stays my tap (or my click on the PC).
+ * champ select. Locking in stays my tap (or my click on the PC), unless I turn on auto-lock.
  *
  * - During planning, the first available pre-pick for my assigned role becomes my pick intent.
  * - When it's my turn to ban, the first available ban for the champion I intend to play is
@@ -12,6 +12,11 @@
  * showing or has locked are skipped, so Ward never bans or takes their pick. With no assigned
  * role (blind pick), the ANY list is used; it's also tried after the role's own list.
  *
+ * Auto-lock (picks and bans switched apart, off by default): when my turn has
+ * AUTO_LOCK_BEFORE_MS left and what's hovered is still what Ward hovered, Ward locks it in. Until
+ * then I can change it; a champion I hover myself is never locked for me. It can be turned off
+ * for one champ select from the phone. Each action is tried once; if League refuses, it's my tap.
+ *
  * Saved in %APPDATA%\Ward\prepicks.json.
  */
 
@@ -19,13 +24,22 @@ import type { MsgCode } from "./shared/messages";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { log } from "./log";
-import { MAX_PREPICKS, PREPICK_ROLES, type PrepickList, type PrepickRole, type Prepicks } from "./shared/phone-api";
+import {
+  AUTO_LOCK_BEFORE_MS,
+  MAX_PREPICKS,
+  PREPICK_ROLES,
+  type AutoLockSetting,
+  type PrepickList,
+  type PrepickRole,
+  type Prepicks,
+} from "./shared/phone-api";
 import {
   bannedChampions,
   findHoverTarget,
   findMyActiveAction,
   findMyFirstPendingPick,
   lockedChampions,
+  timeLeftMs,
   type LcuAction,
   type LcuSession,
 } from "./state/champ-select";
@@ -66,11 +80,17 @@ export function isPrepickRole(v: unknown): v is PrepickRole {
   return typeof v === "string" && (PREPICK_ROLES as readonly string[]).includes(v);
 }
 
-function readFile(file: string | null): Prepicks {
+function readFile(file: string | null): { lists: Prepicks; autoLock: AutoLockSetting } {
   const out = emptyPrepicks();
-  if (!file) return out;
+  const autoLock = { pick: false, ban: false };
+  if (!file) return { lists: out, autoLock };
   try {
-    const j = JSON.parse(readFileSync(file, "utf8")) as { roles?: Record<string, { picks?: unknown; pickBans?: unknown; bans?: unknown }> };
+    const j = JSON.parse(readFileSync(file, "utf8")) as {
+      roles?: Record<string, { picks?: unknown; pickBans?: unknown; bans?: unknown }>;
+      autoLock?: { pick?: unknown; ban?: unknown };
+    };
+    autoLock.pick = j.autoLock?.pick === true;
+    autoLock.ban = j.autoLock?.ban === true;
     for (const role of PREPICK_ROLES) {
       const r = j.roles?.[role];
       const picks = cleanList(r?.picks) ?? [];
@@ -82,7 +102,7 @@ function readFile(file: string | null): Prepicks {
   } catch {
     // no file yet, or unreadable: nothing set
   }
-  return out;
+  return { lists: out, autoLock };
 }
 
 /** My assigned role in this champ select, as a pre-pick role (ANY when there's none). */
@@ -155,6 +175,10 @@ export interface PrepickerOptions {
   store: Store;
   /** Hovers a champion on my current pick or ban (the phone's hover action, with all its checks). */
   hover: (championId: number) => Promise<void>;
+  /** Locks in my current pick or ban (the phone's lock action, with all its checks). */
+  lock?: () => Promise<void>;
+  /** Defaults to AUTO_LOCK_BEFORE_MS (tests). */
+  lockBeforeMs?: number;
 }
 
 export class Prepicker {
@@ -165,16 +189,44 @@ export class Prepicker {
   private ours = new Map<number, number>();
   private busy = false;
   private again = false;
+  private autoLock: AutoLockSetting;
+  /** Auto-lock turned off for this champ select. */
+  private skipped = false;
+  private lockTimer: NodeJS.Timeout | null = null;
+  /** Actions Ward already tried to lock in (never twice: a refusal leaves it to me). */
+  private lockTried = new Set<number>();
   private readonly onChange = () => void this.check();
 
   constructor(private readonly opts: PrepickerOptions) {
-    this.lists = readFile(opts.file);
+    const saved = readFile(opts.file);
+    this.lists = saved.lists;
+    this.autoLock = saved.autoLock;
     opts.store.setPrepicks(this.lists);
+    this.publishAutoLock(false);
     opts.store.on("change", this.onChange);
   }
 
   get prepicks(): Prepicks {
     return this.lists;
+  }
+
+  get autoLockSetting(): AutoLockSetting {
+    return { ...this.autoLock };
+  }
+
+  setAutoLock(setting: AutoLockSetting): void {
+    this.autoLock = { pick: setting.pick, ban: setting.ban };
+    this.save();
+    log.info(`Auto-lock: picks ${setting.pick ? "on" : "off"}, bans ${setting.ban ? "on" : "off"}`);
+    this.planLock();
+  }
+
+  /** Turns auto-lock off (or back on) for the champ select I'm in. Ignored outside one. */
+  skipThisGame(skip: boolean): void {
+    if (!this.opts.store.session) return;
+    this.skipped = skip;
+    log.info(skip ? "Auto-lock is off for this game" : "Auto-lock is back on for this game");
+    this.planLock();
   }
 
   set(role: PrepickRole, list: PrepickList): void {
@@ -184,6 +236,7 @@ export class Prepicker {
   }
 
   close(): void {
+    this.cancelLock();
     this.opts.store.off("change", this.onChange);
   }
 
@@ -193,7 +246,7 @@ export class Prepicker {
     try {
       mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, roles: this.lists }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ version: 1, roles: this.lists, autoLock: this.autoLock }), { mode: 0o600 });
       renameSync(tmp, file);
     } catch (e) {
       log.warn(`Couldn't save pre-picks: ${(e as Error).message}`);
@@ -215,6 +268,7 @@ export class Prepicker {
     } finally {
       this.busy = false;
     }
+    this.planLock();
   }
 
   private async step(): Promise<void> {
@@ -222,6 +276,8 @@ export class Prepicker {
     if (!session) {
       this.handled.clear();
       this.ours.clear();
+      this.lockTried.clear();
+      this.skipped = false;
       return;
     }
     if (!usesGrid(session)) return;
@@ -262,5 +318,54 @@ export class Prepicker {
     const gone = new Set([...bannedChampions(session), ...teammatesChampions(session)]);
     if (action.type === "pick") for (const id of lockedChampions(session)) gone.add(id);
     return gone.has(action.championId);
+  }
+
+  /** My current turn, when Ward should lock in what's on it (it hovered that itself, and it's still free). */
+  private lockable(): LcuAction | null {
+    const session = this.opts.store.session;
+    if (!session || !usesGrid(session) || this.skipped || session.timer?.isInfinite) return null;
+    const action = findMyActiveAction(session);
+    if (!action || (action.type !== "pick" && action.type !== "ban") || !this.autoLock[action.type]) return null;
+    if (!(action.championId > 0) || this.ours.get(action.id) !== action.championId) return null;
+    if (this.lockTried.has(action.id) || this.shouldReplace(session, action)) return null;
+    return action;
+  }
+
+  /** (Re)sets the timer that locks in my turn near its end, and tells the phone whether it's set. */
+  private planLock(): void {
+    this.cancelLock();
+    const action = this.lockable();
+    if (action) {
+      const left = timeLeftMs(this.opts.store.session?.timer);
+      const wait = Math.max(0, left - (this.opts.lockBeforeMs ?? AUTO_LOCK_BEFORE_MS));
+      this.lockTimer = setTimeout(() => void this.fireLock(action.id, action.championId), wait);
+      this.lockTimer.unref?.();
+    }
+    // Last: telling the store can trigger another check, which plans again from scratch.
+    this.publishAutoLock(!!action);
+  }
+
+  private cancelLock(): void {
+    if (this.lockTimer) clearTimeout(this.lockTimer);
+    this.lockTimer = null;
+  }
+
+  private async fireLock(actionId: number, championId: number): Promise<void> {
+    this.lockTimer = null;
+    const action = this.lockable();
+    // Checked again: I may have hovered something else, or the turn moved on, since it was set.
+    if (!action || action.id !== actionId || action.championId !== championId || !this.opts.lock) return;
+    this.lockTried.add(actionId);
+    this.publishAutoLock(false);
+    try {
+      await this.opts.lock();
+      log.info(`Auto-lock: ${action.type === "ban" ? "banned" : "locked in"} champion ${championId}`);
+    } catch (e) {
+      log.warn(`Auto-lock: champion ${championId} not locked (${(e as Error).message})`);
+    }
+  }
+
+  private publishAutoLock(armed: boolean): void {
+    this.opts.store.setAutoLock({ ...this.autoLock, skipped: this.skipped, armed });
   }
 }

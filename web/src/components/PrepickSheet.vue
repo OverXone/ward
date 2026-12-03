@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { MAX_PREPICKS, PREPICK_ROLES, type PrepickList, type PrepickRole, type Role } from "@shared/phone-api";
+import { AUTO_LOCK_BEFORE_MS, MAX_PREPICKS, PREPICK_ROLES, type PrepickList, type PrepickRole, type Role } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import { roleName, t } from "../i18n";
 import { app, championName, run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 import ChampGrid from "./ChampGrid.vue";
 import ChampIcon from "./ChampIcon.vue";
+import SwitchRow from "./SwitchRow.vue";
 
 /**
  * Pre-picks and pre-bans per role. In champ select Ward hovers the first one that's still
  * available for the role League gives me (never locks in). Each pick has its own bans, used on
  * my ban turn when that pick is the champion I intend to play; the role's "other bans" come after
- * them, or instead when I intend something else. Saved on the PC, so they work even if this
- * phone's screen is off.
+ * them, or instead when I intend something else. Auto-lock (picks and bans apart) locks in what
+ * Ward hovered near the end of my turn. Saved on the PC, so they work even if this phone's
+ * screen is off.
  */
 const props = defineProps<{ myRole: Role | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -118,6 +120,15 @@ async function remove(slot: Slot) {
   await save(l);
 }
 
+const lockSeconds = AUTO_LOCK_BEFORE_MS / 1000;
+async function toggleAutoLock(type: "pick" | "ban") {
+  const now = app.state?.autoLock;
+  if (!now) return;
+  busy.value = true;
+  await run("settings/auto-lock", { pick: type === "pick" ? !now.pick : now.pick, ban: type === "ban" ? !now.ban : now.ban });
+  busy.value = false;
+}
+
 /** The filled entries plus one empty slot to add another (up to the limit). */
 const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS, list.length + 1) }, (_, i) => list[i] ?? 0);
 </script>
@@ -206,6 +217,13 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
         </div>
       </section>
       <p class="note small">{{ t("tryNext") }}</p>
+
+      <section class="group">
+        <h3 class="group-name">{{ t("autoLockHeading") }}</h3>
+        <SwitchRow :label="t('autoLockPick')" :on="!!app.state?.autoLock.pick" :disabled="busy || !app.state" @toggle="toggleAutoLock('pick')" />
+        <SwitchRow :label="t('autoLockBan')" :on="!!app.state?.autoLock.ban" :disabled="busy || !app.state" @toggle="toggleAutoLock('ban')" />
+        <p class="note small">{{ t("autoLockHint", { seconds: lockSeconds }) }}</p>
+      </section>
     </template>
   </BottomSheet>
 </template>

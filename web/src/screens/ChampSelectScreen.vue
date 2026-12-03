@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { SWAP_KINDS, type ChampSelectView } from "@shared/phone-api";
+import { AUTO_LOCK_BEFORE_MS, SWAP_KINDS, type ChampSelectView } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
 import { hurryAlert, myTurnAlert, swapRequestAlert } from "../alerts";
 import BenchPanel from "../components/BenchPanel.vue";
@@ -114,6 +114,22 @@ async function lock() {
   busy.value = true;
   await run("champ-select/lock");
   busy.value = false;
+}
+
+// Auto-lock: say when Ward will lock in my turn, or that it's off for this game.
+const autoLock = computed(() => {
+  const al = app.state?.autoLock;
+  const type = props.cs.myTurn?.type;
+  if (!al || !type) return null;
+  if (al.armed) return "armed";
+  return al.skipped && al[type] ? "skipped" : null;
+});
+const lockSeconds = AUTO_LOCK_BEFORE_MS / 1000;
+const autoLockBusy = ref(false);
+async function skipAutoLock(skip: boolean) {
+  autoLockBusy.value = true;
+  await run("settings/auto-lock/skip", { skip });
+  autoLockBusy.value = false;
 }
 
 const canLock = computed(() => !!props.cs.myTurn && serverSelected.value > 0 && !busy.value && !blocked.value);
@@ -237,6 +253,16 @@ watch(hurry, (now, before) => {
     />
 
     <div v-if="cs.myTurn" class="action-bar">
+      <div v-if="autoLock" class="auto-lock" role="status">
+        <span>{{
+          autoLock === "skipped"
+            ? t("autoLockSkipped")
+            : t(cs.myTurn.type === "ban" ? "autoLockArmedBan" : "autoLockArmedPick", { seconds: lockSeconds })
+        }}</span>
+        <button class="btn btn-ghost auto-lock-btn" :disabled="autoLockBusy" @click="skipAutoLock(autoLock === 'armed')">
+          {{ autoLock === "skipped" ? t("autoLockResume") : t("autoLockSkip") }}
+        </button>
+      </div>
       <ChampIcon :id="serverSelected" :size="52" />
       <button class="btn btn-huge lock" :class="cs.myTurn.type === 'ban' ? 'btn-danger' : 'btn-accept'" :disabled="!canLock" @click="lock">
         <template v-if="busy">{{ t(cs.myTurn.type === "ban" ? "banningChampion" : "lockingInChampion", { name: championName(serverSelected) }) }}</template>
@@ -401,7 +427,26 @@ watch(hurry, (now, before) => {
   gap: 10px;
   padding: 12px 0 var(--safe-bottom);
   margin-top: auto;
+  flex-wrap: wrap;
   background: linear-gradient(to top, var(--bg) 75%, transparent);
+}
+.auto-lock {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 14px;
+}
+.auto-lock-btn {
+  flex: none;
+  min-height: 40px;
+  padding: 6px 12px;
+  font-size: 14px;
 }
 .lock {
   flex: 1;

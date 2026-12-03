@@ -128,6 +128,8 @@ export type ActionName =
   | "lobby/roles"
   | "chat/send"
   | "settings/auto-accept"
+  | "settings/auto-lock"
+  | "settings/auto-lock/skip"
   | "settings/prepicks";
 
 export async function action(name: ActionName, body?: Record<string, unknown>): Promise<void> {
