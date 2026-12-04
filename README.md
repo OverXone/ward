@@ -68,8 +68,14 @@ Requires Node 24+.
 ```bash
 npm install
 npm test               # unit + LAN server tests
+npm run typecheck      # tsc on the connector
+npm run build:web      # vue-tsc + vite build of the phone UI
 npm run smoke          # end-to-end against the mock League client
 ```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, tests and the phone UI build on every pull request; `main` only takes changes that pass.
+
+Layout: `connector/` is the PC side (Node, TypeScript: League client connection in `src/lcu`, phone server in `src/server`, phone actions in `src/actions.ts`, state in `src/state`), `web/` is the phone UI (Vue), `tray/` is the C# tray and window helper, and `scripts/` builds and signs the exe.
 
 ### Test mode against your real client (read-only)
 
@@ -107,6 +113,24 @@ Options:
 - `--league-dir <dir>` uses only the lockfile in that folder.
 
 When run from source, the firewall prompt and rule are for `node.exe` instead. Allow it on Private networks only, as above.
+
+### Configuration
+
+Ward has no config file to edit; the options above and these environment variables are all there is.
+
+| Variable | Used by | What it does |
+| --- | --- | --- |
+| `WARD_DATA_DIR` | connector | Folder for Ward's files instead of `%APPDATA%\Ward` (the smoke test points it at a temp folder). |
+| `WARD_LIVE_GAME_PORT` | connector | Port of the game's Live Client Data API instead of 2999 (the dev tools point it at the mock). |
+| `WARD_UPDATE_KEY` | `npm run sign:exe` | The release signing key (PEM text). Set only in the release workflow, as a repository secret. |
+| `WARD_JUST_UPDATED` | connector | Set by Ward itself when it restarts after an update. Don't set it by hand. |
+
+Files in the data folder (all written by Ward, readable only by your Windows user):
+- `phones.json`: paired phones (SHA-256 hashes of their keys, never the keys) and the last address Ward listened on.
+- `settings.json`: the auto-accept switch.
+- `prepicks.json`: pre-picks, pre-bans and the auto-lock switches.
+- `instance.json`: the named pipe and secret a second `Ward.exe` uses to show the running Ward's window.
+- `ward-tray-<hash>.exe` and `tray.ps1`: the tray helper and its PowerShell fallback, unpacked by `Ward.exe`.
 
 ### Build the exe
 

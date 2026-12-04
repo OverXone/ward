@@ -107,6 +107,19 @@ describe("skins", () => {
     expect(await l.image("skin", 103021)).not.toBeNull();
   });
 
+  it("answers a cached image with the type the client sent, not one guessed from the file name", async () => {
+    const l = new Loadout();
+    const lcu = fakeLcu({ "/lol-champ-select/v1/skin-carousel-skins": carousel });
+    l.attach(lcu.http);
+    await l.availableSkins();
+    // The fake client says image/png for this .jpg tile.
+    const first = await l.image("skin", 103001);
+    const second = await l.image("skin", 103001);
+    expect(first?.type).toBe("image/png");
+    expect(second).toEqual(first);
+    expect(lcu.paths.filter((p) => p.endsWith("103001.jpg"))).toHaveLength(1);
+  });
+
   it("forgets everything when the client reconnects", async () => {
     const l = new Loadout();
     l.attach(fakeLcu({ "/lol-champ-select/v1/skin-carousel-skins": carousel }).http);

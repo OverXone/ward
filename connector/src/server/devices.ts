@@ -12,9 +12,10 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeJsonFile } from "../files";
 import { log } from "../log";
 import { generateToken } from "./auth";
 
@@ -227,10 +228,7 @@ export class Devices extends EventEmitter<{ removed: [ids: string[]] }> {
     if (!this.file) return;
     const data: FileShape = { version: 1, address: this.lastAddress, phones: this.phones };
     try {
-      mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-      renameSync(tmp, this.file);
+      writeJsonFile(this.file, data, 2);
     } catch (e) {
       log.warn(`Couldn't save remembered phones to ${this.file}: ${(e as Error).message}`);
     }

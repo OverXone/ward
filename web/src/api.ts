@@ -141,28 +141,15 @@ export async function action(name: ActionName, body?: Record<string, unknown>): 
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
-export async function fetchChampions(): Promise<ChampionSummary[]> {
-  const res = await authed("/api/champions");
-  if (!res.ok) throw new Error(await errorMessage(res));
-  return (await res.json()) as ChampionSummary[];
-}
-
-export async function fetchSpells(): Promise<SpellOption[]> {
-  const res = await authed("/api/spells");
-  if (!res.ok) throw new Error(await errorMessage(res));
-  return (await res.json()) as SpellOption[];
-}
-
-export async function fetchSkins(): Promise<SkinOption[]> {
-  return getJson<SkinOption[]>("/api/skins");
-}
-
 async function getJson<T>(path: string): Promise<T> {
   const res = await authed(path);
   if (!res.ok) throw new Error(await errorMessage(res));
   return (await res.json()) as T;
 }
 
+export const fetchChampions = () => getJson<ChampionSummary[]>("/api/champions");
+export const fetchSpells = () => getJson<SpellOption[]>("/api/spells");
+export const fetchSkins = () => getJson<SkinOption[]>("/api/skins");
 export const fetchFriends = () => getJson<FriendOption[]>("/api/friends");
 export const fetchQueues = () => getJson<QueueOption[]>("/api/queues");
 
@@ -269,12 +256,13 @@ export function connectSocket(h: SocketHandlers): { reconnectNow(): void; close(
   };
 
   // Phones suspend background tabs; reconnect right away when we come back.
-  document.addEventListener("visibilitychange", () => {
+  const onVisible = () => {
     if (document.visibilityState === "visible" && (!ws || ws.readyState > WebSocket.OPEN)) {
       delay = 500;
       open();
     }
-  });
+  };
+  document.addEventListener("visibilitychange", onVisible);
 
   open();
   return {
@@ -285,6 +273,7 @@ export function connectSocket(h: SocketHandlers): { reconnectNow(): void; close(
     },
     close() {
       stopped = true;
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(retry);
       ws?.close();
     },

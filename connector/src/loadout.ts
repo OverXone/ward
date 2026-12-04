@@ -66,7 +66,7 @@ export class Loadout {
   private spells: { id: number; name: string; modes: string[]; icon: string | null }[] | null = null;
   /** id -> image path, filled from lists we fetched (spells and skins). */
   private imagePaths = new Map<string, string>();
-  private images = new Map<string, Buffer>();
+  private images = new Map<string, { type: string; body: Buffer }>();
 
   attach(http: LcuHttp | null): void {
     this.http = http;
@@ -159,13 +159,15 @@ export class Loadout {
     const http = this.http;
     if (!path || !http) return null;
     const cached = this.images.get(key);
-    if (cached) return { type: path.endsWith(".png") ? "image/png" : "image/jpeg", body: cached };
+    if (cached) return cached;
     try {
       const res = await http.request("GET", path);
       if (res.status !== 200 || !res.contentType.includes("image") || http !== this.http) return null;
       if (this.images.size >= MAX_IMAGES) this.images.clear();
-      this.images.set(key, res.body);
-      return { type: res.contentType.split(";")[0]!, body: res.body };
+      // Cached with the type the client sent, so a second request answers the same as the first.
+      const image = { type: res.contentType.split(";")[0]!.trim(), body: res.body };
+      this.images.set(key, image);
+      return image;
     } catch {
       return null;
     }

@@ -32,7 +32,8 @@ export class Champions {
     if (this.summary) return this.summary;
     const http = this.http;
     if (!http) return null;
-    this.loading ??= (async () => {
+    if (this.loading) return this.loading;
+    const loading = (async () => {
       const raw = await http.getOrNull<{ id?: unknown; name?: unknown; alias?: unknown }[]>(SUMMARY_PATH);
       if (!Array.isArray(raw)) return null;
       const list = raw
@@ -44,9 +45,11 @@ export class Champions {
       this.ids = new Set(list.map((c) => c.id));
       return list;
     })().finally(() => {
-      this.loading = null;
+      // A load from before a reconnect must not clear the one that replaced it.
+      if (this.loading === loading) this.loading = null;
     });
-    return this.loading;
+    this.loading = loading;
+    return loading;
   }
 
   /** PNG bytes, or null if the id is not a real champion or the client has no icon. */
