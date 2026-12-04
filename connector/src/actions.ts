@@ -527,11 +527,7 @@ const ACTIONS = {
       if (!queue.canPick) throw new ActionError(409, "modeNotPickable", { name: queue.name, reason: queue.reason ?? "qUnavailable" });
 
       const before = memberCount(lobby);
-      const res = await http.request("POST", URI.lobby, { queueId });
-      if (res.status < 200 || res.status >= 300) {
-        if (res.status === 404) throw new ActionError(502, "modeUnsupported");
-        throw new ActionError(502, friendlyLcuError(lcuErrorMessage(res.body)) ?? { code: "lcuStatus", params: { status: res.status } });
-      }
+      if ((await call(http, "POST", URI.lobby, { queueId })) === 404) throw new ActionError(502, "modeUnsupported");
       // Not yet checked on a live client: does the party stay together? Log it so the activity log tells.
       if (before > 1) {
         const after = memberCount(await http.getOrNull<RawLobby>(URI.lobby));

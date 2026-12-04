@@ -79,6 +79,23 @@ describe("ControlServer", () => {
     expect(control.viewers.size).toBe(0);
   });
 
+  it("passes on a second Ward's request to show the window", async () => {
+    control = await ControlServer.start(dir);
+    let shown = 0;
+    control.on("viewer", (v) => v.on("show", () => shown++));
+    const socket = await connectToInstance(dir);
+    socket!.end(JSON.stringify({ t: "show" }) + "\n");
+    await until(() => shown === 1);
+  });
+
+  it("keeps an error handler on the connected socket, so a broken pipe can't crash Ward", async () => {
+    control = await ControlServer.start(dir);
+    const socket = await connectToInstance(dir);
+    expect(socket!.listenerCount("error")).toBeGreaterThan(0);
+    expect(() => socket!.emit("error", new Error("EPIPE"))).not.toThrow();
+    expect(socket!.destroyed).toBe(true);
+  });
+
   it("sends nothing to a client without the secret, and drops it", async () => {
     control = await ControlServer.start(dir);
     let viewers = 0;

@@ -6,8 +6,8 @@
  * still buzzes and Decline still works. The setting is saved in %APPDATA%\Ward\settings.json.
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
+import { writeJsonFile } from "./files";
 import { log } from "./log";
 import type { PhoneState } from "./shared/phone-api";
 import type { Store } from "./state/store";
@@ -71,10 +71,7 @@ export class AutoAccept {
     const file = this.opts.file;
     if (!file) return;
     try {
-      mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, autoAccept: this.on }), { mode: 0o600 });
-      renameSync(tmp, file);
+      writeJsonFile(file, { version: 1, autoAccept: this.on });
     } catch (e) {
       log.warn(`Couldn't save the auto-accept setting: ${(e as Error).message}`);
     }

@@ -1,19 +1,16 @@
 /**
- * Ward in the background, and the windows that show it.
+ * One Ward at a time. The running Ward listens on a named pipe; starting Ward.exe again connects to
+ * it, asks it to show its window ({"t":"show"}) and exits (see runApp in main.ts).
  *
- * A console window can't refuse to close: Windows ends the program a few seconds after the
- * window's X is clicked. So Ward.exe runs in two parts:
- *   - the background Ward (no window): the phone server, the League connection and the tray icon;
- *   - Ward windows: consoles that show the background Ward's output and pass typed commands to it.
- * Closing a window (or hiding it to the tray) leaves the background Ward running.
+ * Ward 0.4.x ran its output in separate console windows that used this same pipe. One of those
+ * reconnecting after an update to this version is told to hide, and the Ward window shows instead.
  *
- * They talk over a named pipe, one JSON object per line. The pipe's name and a 32-byte secret are
- * in instance.json in the data folder (%APPDATA%\Ward), which only this Windows user can read.
- * Other users on the PC can see that the pipe exists, but the background Ward sends nothing until
- * the secret arrives, and the output (QR codes) never reaches them.
+ * One JSON object per line. The pipe's name and a 32-byte secret are in instance.json in the data
+ * folder (%APPDATA%\Ward), which only this Windows user can read. Other users on the PC can see
+ * that the pipe exists, but Ward sends nothing and acts on nothing until the secret arrives.
  *
- *   window -> Ward:  {"t":"hello","token":"...","pid":123}  {"t":"line","line":"phones"}  {"t":"quit"}
- *   Ward -> window:  {"t":"out","text":"..."}  {"t":"hide"}  {"t":"bye","text":"...","error":true}
+ *   other -> Ward:  {"t":"hello","token":"...","pid":123}  {"t":"show"}  {"t":"line","line":"phones"}  {"t":"quit"}
+ *   Ward -> other:  {"t":"out","text":"..."}  {"t":"hide"}
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -101,17 +98,6 @@ export class Viewer extends EventEmitter<ViewerEvents> {
   /** Closes the window (Ward keeps running in the tray). */
   hide(): void {
     write(this.socket, { t: "hide" });
-  }
-
-  /** Tells the window Ward is quitting, then hangs up. */
-  bye(text = "", error = false): void {
-    write(this.socket, { t: "bye", text, error });
-    this.socket.end();
-  }
-
-  /** Hangs up without a goodbye: the window waits for Ward to come back (after an update). */
-  drop(): void {
-    this.socket.end();
   }
 }
 
@@ -209,7 +195,9 @@ export function connectToInstance(dataDir: string, timeoutMs = 2000): Promise<ne
     });
     socket.once("connect", () => {
       clearTimeout(timer);
+      // Keep a handler: an "error" event with no listener (the other Ward exiting mid-write) would crash this one.
       socket.removeAllListeners("error");
+      socket.on("error", () => socket.destroy());
       write(socket, { t: "hello", token: info.token, pid: process.pid });
       resolve(socket);
     });

@@ -21,8 +21,8 @@
  */
 
 import type { MsgCode } from "./shared/messages";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
+import { writeJsonFile } from "./files";
 import { log } from "./log";
 import {
   AUTO_LOCK_BEFORE_MS,
@@ -244,10 +244,7 @@ export class Prepicker {
     const file = this.opts.file;
     if (!file) return;
     try {
-      mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, roles: this.lists, autoLock: this.autoLock }), { mode: 0o600 });
-      renameSync(tmp, file);
+      writeJsonFile(file, { version: 1, roles: this.lists, autoLock: this.autoLock });
     } catch (e) {
       log.warn(`Couldn't save pre-picks: ${(e as Error).message}`);
     }
