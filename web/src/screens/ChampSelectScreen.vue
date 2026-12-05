@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AUTO_LOCK_BEFORE_MS, SWAP_KINDS, type ChampSelectView } from "@shared/phone-api";
+import { AUTO_LOCK_BEFORE_MS, SWAP_KINDS, type ChampSelectView, type RunesView } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
 import { hurryAlert, myTurnAlert, swapRequestAlert } from "../alerts";
 import BenchPanel from "../components/BenchPanel.vue";
@@ -13,7 +13,7 @@ import TeamColumn from "../components/TeamColumn.vue";
 import { displayName, t } from "../i18n";
 import { app, champSelectSecondsLeft, championName, run } from "../store";
 
-const props = defineProps<{ cs: ChampSelectView }>();
+const props = defineProps<{ cs: ChampSelectView; runes: RunesView | null }>();
 
 const me = computed(() => props.cs.myTeam.find((p) => p.isMe) ?? null);
 const mode = computed<"pick" | "ban">(() => props.cs.myTurn?.type ?? "pick");
@@ -219,8 +219,10 @@ watch(hurry, (now, before) => {
       :spells="cs.mySpells"
       :skin-id="cs.mySkinId"
       :champion-id="me.championId"
+      :runes-champion-id="me.championId || me.pickIntentId"
       :can-pick-skin="cs.hasLockedPick"
       :position="me.position"
+      :runes="runes"
     />
 
     <SwapSheet v-if="sheetPlayer" :player="sheetPlayer" :me="me" @close="sheetCell = null" />

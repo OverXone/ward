@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LobbyView } from "@shared/phone-api";
+import type { LobbyView, RunesView } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
@@ -7,10 +7,11 @@ import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
 import PrepickSheet from "../components/PrepickSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
+import RunesButton from "../components/RunesButton.vue";
 import { t, tMsg } from "../i18n";
 import { app, clock, penaltyLabel, penaltySecondsLeft, run } from "../store";
 
-const props = defineProps<{ lobby: LobbyView | null }>();
+const props = defineProps<{ lobby: LobbyView | null; runes: RunesView | null }>();
 const busy = ref(false);
 const inviting = ref(false);
 const choosingMode = ref(false);
@@ -66,6 +67,7 @@ async function startQueue() {
     <div class="tools">
       <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">{{ t("inviteFriends") }}</button>
       <button class="btn btn-ghost invite" @click="prepicking = true">{{ t("prepicks") }}</button>
+      <RunesButton v-if="runes" :runes="runes" />
     </div>
     <div class="actions">
       <p v-if="blocker" class="blocker">{{ blocker }}</p>

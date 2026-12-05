@@ -73,6 +73,17 @@ export const MESSAGES = {
   pickOrderPicked: "One of you has already picked, so there's no pick order to swap",
   swapUnsupported: "This League client doesn't support that swap from here. Use your PC.",
 
+  // runes
+  runesUnreadable: "Couldn't read your rune pages from League",
+  runeStylesUnreadable: "Couldn't read rune paths from League",
+  runesInGame: "Runes can't change during a game",
+  pageGone: "That rune page isn't there anymore",
+  runesUnsupported: "This League client can't switch rune pages from here. Use your PC.",
+  runesNoChampion: "Pick or hover a champion first",
+  runesChampionChanged: "Your champion changed. Open the runes again.",
+  runesRecGone: "League doesn't recommend that page anymore",
+  runePagesFull: 'All your rune pages are in use. On your PC, delete one or rename one to start with "Phone" and Ward will use that one.',
+
   // lobby, invitations, queue
   inviteGone: "That invitation isn't open anymore",
   friendGone: "That friend isn't on your list anymore",

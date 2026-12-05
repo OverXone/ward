@@ -8,7 +8,7 @@ import { ActionError, isActionName, runAction } from "../actions";
 import type { Champions } from "../champions";
 import { listFriends } from "../friends";
 import { listQueues } from "../queues";
-import type { Loadout } from "../loadout";
+import type { ImageKind, Loadout } from "../loadout";
 import type { LcuHttp } from "../lcu/http";
 import type { Store } from "../state/store";
 import type { StaticFiles } from "./assets";
@@ -191,6 +191,14 @@ export function createRequestHandler(deps: ServerDeps) {
         const list = await deps.loadout.availableSkins();
         return list ? sendJson(res, 200, list) : sendError(res, 503, "lcuNotConnected");
       }
+      if (path === "/api/runes/styles") {
+        const list = await deps.loadout.runeStyles();
+        return list ? sendJson(res, 200, list) : sendError(res, 503, "runeStylesUnreadable");
+      }
+      if (path === "/api/runes/recommended") {
+        // [] when not in champ select or League has nothing to suggest: that's not an error for the phone.
+        return sendJson(res, 200, (await deps.loadout.recommendedRunes()) ?? []);
+      }
       if (path === "/api/friends") {
         const http = deps.getLcu();
         const list = http ? await listFriends(http, deps.store.handles) : null;
@@ -201,9 +209,9 @@ export function createRequestHandler(deps: ServerDeps) {
         const list = http ? await listQueues(http) : null;
         return list ? sendJson(res, 200, list) : sendError(res, 503, "modesUnreadable");
       }
-      const image = /^\/api\/(spell|skin)s\/(\d{1,9})\/image$/.exec(path);
+      const image = /^\/api\/(spell|skin|style|perk)s\/(\d{1,9})\/image$/.exec(path);
       if (image) {
-        const img = await deps.loadout.image(image[1] as "spell" | "skin", Number(image[2]));
+        const img = await deps.loadout.image(image[1] as ImageKind, Number(image[2]));
         if (!img) return sendError(res, 404, "no image");
         res.writeHead(200, { "Content-Type": img.type, "Content-Length": img.body.length, "Cache-Control": "private, max-age=3600" });
         res.end(img.body);
