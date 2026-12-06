@@ -422,6 +422,28 @@ export class Store extends EventEmitter {
     this.versions.set(key, (this.versions.get(key) ?? 0) + 1);
     this.setRaw(key, value);
     if (key === "session") this.checkChampionLists();
+    if (key === "currentRunePage") this.followCurrentRunePage(value);
+  }
+
+  /**
+   * Live client (2026-12-06): switching to a page, or creating one, sends only a /currentpage
+   * event, with no /pages event. So the page list's `current` flags follow that event at once, and
+   * the list is read again for pages that were created or renamed.
+   */
+  private followCurrentRunePage(current: unknown): void {
+    const id = (current as RawRunePage | null)?.id;
+    if (this.raw.runePages && isId(id)) {
+      this.raw.runePages = this.raw.runePages.map((p) => ({ ...p, current: p?.id === id }));
+      this.recompute();
+    }
+    const http = this.http;
+    if (!http) return;
+    const before = this.versions.get("runePages") ?? 0;
+    void http.getOrNull(URI.runePages).then((value) => {
+      // A /pages event that arrived meanwhile is newer; null (error) keeps what we have.
+      if (http !== this.http || value === null || (this.versions.get("runePages") ?? 0) !== before) return;
+      this.setRaw("runePages", value);
+    });
   }
 
   /** Logs how this champ select works whenever that changes, so a new mode can be supported from the log. */

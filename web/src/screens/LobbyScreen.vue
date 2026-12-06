@@ -67,7 +67,9 @@ async function startQueue() {
     <div class="tools">
       <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">{{ t("inviteFriends") }}</button>
       <button class="btn btn-ghost invite" @click="prepicking = true">{{ t("prepicks") }}</button>
-      <RunesButton v-if="runes" :runes="runes" />
+    </div>
+    <div v-if="runes" class="tools">
+      <RunesButton :runes="runes" />
     </div>
     <div class="actions">
       <p v-if="blocker" class="blocker">{{ blocker }}</p>
