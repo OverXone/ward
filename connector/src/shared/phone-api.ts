@@ -182,9 +182,13 @@ export interface RunePageView {
   subStyleId: number;
   /** false for League's preset pages. */
   isEditable: boolean;
+  /** League lets me delete it. */
+  isDeletable: boolean;
   /** false when the page isn't complete. */
   isValid: boolean;
   isCurrent: boolean;
+  /** The runes on it, in League's order (see shared/runes.ts); public game data, not account data. */
+  perkIds: number[];
 }
 
 export interface RunesView {

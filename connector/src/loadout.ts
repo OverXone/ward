@@ -7,7 +7,8 @@
  * - /lol-gameflow/v1/session   the current game mode (only `gameData.queue.gameMode` is read)
  * - /lol-champ-select/v1/session   my assigned position (only `localPlayerCellId` and `myTeam[].assignedPosition`)
  * - /lol-champ-select/v1/skin-carousel-skins   skins (with chromas) for my champion, with `unlocked`
- * - /lol-perks/v1/styles   rune paths (id, name, iconPath)
+ * - /lol-perks/v1/styles   rune paths (id, name, iconPath) and their rows of runes (slots), for the rune editor
+ * - /lol-perks/v1/perks   every rune and shard: id, name, shortDesc, iconPath
  * - /lol-perks/v1/recommended-pages/champion/{id}/position/{pos}/map/{map}   League's suggested pages
  *
  * Images are only ever fetched from paths the client itself listed for an id we validated, and only
@@ -16,6 +17,7 @@
 
 import type { LcuHttp } from "./lcu/http";
 import { SMITE_SPELL_ID, type RecommendedRunes, type RuneStyleOption, type SkinOption, type SpellOption } from "./shared/phone-api";
+import { PAGE_PERKS, type RunePerk, type RuneTree, type RuneTreeStyle } from "./shared/runes";
 
 export type ImageKind = "spell" | "skin" | "style" | "perk";
 
@@ -41,13 +43,30 @@ interface RawRecommendation {
   keystone?: { id?: unknown; name?: unknown; iconPath?: unknown };
 }
 
-/** A full page is 4 primary runes, 2 secondary runes and 3 shards. */
-const PAGE_PERKS = 9;
-
 const SPELLS_PATH = "/lol-game-data/assets/v1/summoner-spells.json";
 const CAROUSEL_PATH = "/lol-champ-select/v1/skin-carousel-skins";
 const ASSET_PATH = /^\/lol-game-data\/assets\/[A-Za-z0-9_\-/.]+\.(png|jpg|jpeg)$/i;
 const MAX_IMAGES = 200;
+
+/** The subset of a /lol-perks/v1/styles entry we read. */
+interface RawStyle {
+  id?: unknown;
+  name?: unknown;
+  tooltip?: unknown;
+  iconPath?: unknown;
+  allowedSubStyles?: unknown;
+  defaultPerks?: unknown;
+  defaultSubStyle?: unknown;
+  slots?: { type?: unknown; perks?: unknown }[];
+}
+
+/** The subset of a /lol-perks/v1/perks entry we read. */
+interface RawPerk {
+  id?: unknown;
+  name?: unknown;
+  shortDesc?: unknown;
+  iconPath?: unknown;
+}
 
 interface RawSpell {
   id?: unknown;
@@ -81,6 +100,52 @@ export function smiteAllowed(position: string): boolean {
   return position === "" || position === "jungle";
 }
 
+const ids = (v: unknown) => (Array.isArray(v) ? v.filter(isId) : []);
+
+/**
+ * League's rune descriptions as plain text. They come with the client's own markup (live client,
+ * 2026-12-07): `+9 <lol-uikit-tooltipped-keyword key='...'><font color='#48C4B7'>Adaptive Force</font>...`,
+ * `<b>`, `<br>`. The phone shows the result as text, never as HTML.
+ */
+export function plainText(v: unknown, max = 400): string {
+  if (typeof v !== "string") return "";
+  return v
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim()
+    .slice(0, max);
+}
+
+/** A path with its rows, or null when League's data doesn't have the shape a page needs. */
+function parseStyle(s: RawStyle): RuneTreeStyle | null {
+  if (!isId(s.id) || typeof s.name !== "string" || !Array.isArray(s.slots)) return null;
+  const slots = s.slots.filter((x) => x && typeof x.type === "string").map((x) => ({ type: x.type as string, perks: ids(x.perks) }));
+  const keystones = slots.find((x) => x.type === "kKeyStone")?.perks ?? [];
+  const rows = slots.filter((x) => x.type === "kMixedRegularSplashable").map((x) => x.perks);
+  const shards = slots.filter((x) => x.type === "kStatMod").map((x) => x.perks);
+  if (!keystones.length || rows.length !== 3 || shards.length !== 3 || [...rows, ...shards].some((r) => !r.length)) return null;
+  const defaultPerks = ids(s.defaultPerks);
+  return {
+    id: s.id,
+    name: text(s.name, 30),
+    tooltip: plainText(s.tooltip, 120),
+    subStyles: ids(s.allowedSubStyles),
+    keystones,
+    rows,
+    shards,
+    defaultPerks: defaultPerks.length === PAGE_PERKS ? defaultPerks : [],
+    defaultSubStyle: isId(s.defaultSubStyle) ? s.defaultSubStyle : 0,
+  };
+}
+
 const color = (v: unknown) => (Array.isArray(v) && typeof v[0] === "string" && /^#[0-9a-f]{6}$/i.test(v[0]) ? v[0] : null);
 
 /** My assigned position in this champ select, lowercased ("" when none or unknown). */
@@ -97,11 +162,13 @@ export class Loadout {
   private imagePaths = new Map<string, string>();
   private images = new Map<string, { type: string; body: Buffer }>();
   private styles: RuneStyleOption[] | null = null;
+  private tree: RuneTree | null = null;
 
   attach(http: LcuHttp | null): void {
     this.http = http;
     this.spells = null;
     this.styles = null;
+    this.tree = null;
     this.imagePaths.clear();
     this.images.clear();
   }
@@ -180,7 +247,7 @@ export class Loadout {
   async runeStyles(): Promise<RuneStyleOption[] | null> {
     if (this.styles) return this.styles;
     const http = this.http;
-    const raw = http ? await http.getOrNull<{ id?: unknown; name?: unknown; iconPath?: unknown }[]>("/lol-perks/v1/styles") : null;
+    const raw = http ? await http.getOrNull<RawStyle[]>("/lol-perks/v1/styles") : null;
     if (!Array.isArray(raw) || http !== this.http) return null;
     this.styles = raw
       .filter((s) => isId(s.id) && typeof s.name === "string")
@@ -190,6 +257,34 @@ export class Loadout {
         return { id: s.id as number, name: text(s.name, 30) };
       });
     return this.styles;
+  }
+
+  /**
+   * Every path with its rows of runes, and every rune's name and description, for the rune editor.
+   * null when the client didn't answer or its data isn't a tree a page can be built from.
+   */
+  async runeTree(): Promise<RuneTree | null> {
+    if (this.tree) return this.tree;
+    const http = this.http;
+    if (!http) return null;
+    const [rawStyles, rawPerks] = await Promise.all([http.getOrNull<RawStyle[]>("/lol-perks/v1/styles"), http.getOrNull<RawPerk[]>("/lol-perks/v1/perks")]);
+    if (!Array.isArray(rawStyles) || !Array.isArray(rawPerks) || http !== this.http) return null;
+    const styles = rawStyles.map(parseStyle).filter((s): s is RuneTreeStyle => !!s);
+    if (styles.length < 2) return null;
+    for (const s of rawStyles) {
+      const icon = isId(s.id) ? assetPath(s.iconPath) : null;
+      if (icon) this.imagePaths.set(`style:${s.id as number}`, icon);
+    }
+    const used = new Set(styles.flatMap((s) => [...s.keystones, ...s.rows.flat(), ...s.shards.flat()]));
+    const perks: RunePerk[] = [];
+    for (const p of rawPerks) {
+      if (!isId(p.id) || !used.has(p.id)) continue;
+      const icon = assetPath(p.iconPath);
+      if (icon) this.imagePaths.set(`perk:${p.id}`, icon);
+      perks.push({ id: p.id, name: text(p.name, 40), desc: plainText(p.shortDesc) });
+    }
+    this.tree = { styles, perks };
+    return this.tree;
   }
 
   /**
@@ -247,7 +342,7 @@ export class Loadout {
     }));
   }
 
-  /** Image bytes for a spell, skin, rune path or keystone id we listed before, or null. */
+  /** Image bytes for a spell, skin, rune path or rune id we listed before, or null. */
   async image(kind: ImageKind, id: number): Promise<{ type: string; body: Buffer } | null> {
     if (!isId(id)) return null;
     const key = `${kind}:${id}`;
@@ -257,7 +352,9 @@ export class Loadout {
       if (kind === "spell") await this.availableSpells();
       else if (kind === "skin") await this.availableSkins();
       else if (kind === "style") await this.runeStyles();
-      else await this.recommendations();
+      else await this.runeTree();
+      // A keystone League recommends that the tree doesn't list (shouldn't happen, but costs nothing).
+      if (kind === "perk" && !this.imagePaths.has(key)) await this.recommendations();
       path = this.imagePaths.get(key);
     }
     const http = this.http;

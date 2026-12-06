@@ -83,6 +83,13 @@ export const MESSAGES = {
   runesChampionChanged: "Your champion changed. Open the runes again.",
   runesRecGone: "League doesn't recommend that page anymore",
   runePagesFull: 'All your rune pages are in use. On your PC, delete one or rename one to start with "Phone" and Ward will use that one.',
+  runePagesFullNew: "All your rune pages are in use. Delete or edit one instead.",
+  runeTreeUnreadable: "Couldn't read the runes from League",
+  runePageInvalid: "League wouldn't take that rune page. Open the runes again.",
+  runePageReadOnly: "League's preset pages can't be changed",
+  runePageNoDelete: "League doesn't let you delete that page",
+  runePageNameEmpty: "Give the page a name",
+  runePageNameTooLong: (p: { max: number }) => `Page names can be at most ${p.max} characters`,
 
   // lobby, invitations, queue
   inviteGone: "That invitation isn't open anymore",

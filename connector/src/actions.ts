@@ -16,6 +16,7 @@ import type { RuneRecommendation } from "./loadout";
 import { listQueues } from "./queues";
 import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
 import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
+import { PAGE_PERKS, pageProblem, RUNE_PAGE_NAME_MAX, type RunePageDraft, type RuneTree } from "./shared/runes";
 import {
   bannedChampions,
   benchChampions,
@@ -68,6 +69,7 @@ export interface ActionContext {
     availableSpells(): Promise<readonly { id: number }[] | null>;
     selectableSkinIds(): Promise<Set<number> | null>;
     recommendations?(): Promise<{ championId: number; list: RuneRecommendation[] } | null>;
+    runeTree?(): Promise<RuneTree | null>;
   };
   /** Champions I can play (owned, rented, free), or null when not known. See ownership.ts. */
   playable?: () => ReadonlySet<number> | null;
@@ -362,13 +364,14 @@ const RUNE_PAGES = "/lol-perks/v1/pages";
 const CURRENT_PAGE = "/lol-perks/v1/currentpage";
 /** Pages the connector may overwrite with a recommendation: ones it made, or ones you named "Phone…". */
 const PHONE_PAGE = /^phone\b/i;
-const PAGE_NAME_MAX = 25;
+const PAGE_NAME_MAX = RUNE_PAGE_NAME_MAX;
 
 interface LcuRunePage {
   id: number;
   name?: unknown;
   isEditable?: unknown;
   isTemporary?: unknown;
+  isDeletable?: unknown;
   [k: string]: unknown;
 }
 
@@ -389,6 +392,58 @@ function recommendationInput(input: Input): { championId: number; index: number 
 }
 
 const isEditablePage = (p: LcuRunePage) => p.isEditable !== false && p.isTemporary !== true;
+
+/** A page name from the phone: one line, trimmed, 1 to RUNE_PAGE_NAME_MAX characters. */
+function pageNameFrom(v: unknown): string {
+  if (typeof v !== "string") throw new ActionError(400, { text: "name must be a string" });
+  const name = cleanText(v, RUNE_PAGE_NAME_MAX + 1).replace(/\s+/g, " ");
+  if (!name) throw new ActionError(400, "runePageNameEmpty");
+  if ([...name].length > RUNE_PAGE_NAME_MAX) throw new ActionError(400, "runePageNameTooLong", { max: RUNE_PAGE_NAME_MAX });
+  return name;
+}
+
+/** The page the rune editor sent. `name` is null when it keeps the page's name. */
+function runePageInput(input: Input): RunePageDraft & { page: string | null; name: string | null } {
+  const page = input.page === undefined ? null : handleFrom(input, "page");
+  const name = input.name === undefined ? null : pageNameFrom(input.name);
+  if (!page && name === null) throw new ActionError(400, { text: "a new page needs a name" });
+  const perkIds = input.perkIds;
+  if (!Array.isArray(perkIds) || perkIds.length !== PAGE_PERKS || !perkIds.every((v) => Number.isInteger(v) && v > 0 && v < 100_000)) {
+    throw new ActionError(400, { text: `perkIds must be ${PAGE_PERKS} rune ids` });
+  }
+  return { page, name, primaryStyleId: positiveInt(input, "primaryStyleId"), subStyleId: positiveInt(input, "subStyleId"), perkIds: perkIds as number[] };
+}
+
+/** Refuses when League has no room for one more custom page. */
+async function assertRoomForPage(http: LcuHttp, pages: LcuRunePage[], full: MsgCode): Promise<void> {
+  // Live client (2026-11-13): {"canAddCustomPage":true,"customPageCount":1,"ownedPageCount":3,...}
+  const inventory = await http.getOrNull<{ canAddCustomPage?: unknown; ownedPageCount?: unknown }>("/lol-perks/v1/inventory");
+  const owned = inventory?.ownedPageCount;
+  const isFull =
+    typeof inventory?.canAddCustomPage === "boolean"
+      ? !inventory.canAddCustomPage
+      : Number.isInteger(owned) && pages.filter(isEditablePage).length >= (owned as number);
+  if (isFull) throw new ActionError(409, full);
+}
+
+/** Creates a page and makes it the current one. */
+async function createPage(http: LcuHttp, page: Record<string, unknown>): Promise<void> {
+  const created = await http.json<{ id?: unknown }>("POST", RUNE_PAGES, page);
+  if (created.status < 200 || created.status >= 300) {
+    throw new ActionError(502, friendlyLcuError(lcuErrorMessage(Buffer.from(JSON.stringify(created.data ?? {})))) ?? { code: "lcuStatus", params: { status: created.status } });
+  }
+  const id = created.data?.id;
+  if (Number.isInteger(id) && (id as number) > 0) await setCurrentPage(http, id as number);
+}
+
+/** One of my own pages, read again from the client, that a handle stands for. */
+async function myPage(http: LcuHttp, ctx: ActionContext, handle: string): Promise<LcuRunePage> {
+  const id = resolveHandle(ctx, "page", handle);
+  const page = (await runePages(http)).find((p) => p.id === id);
+  if (!page) throw new ActionError(409, HANDLE_GONE.page);
+  if (!isEditablePage(page)) throw new ActionError(409, "runePageReadOnly");
+  return page;
+}
 
 // ---------- the whitelist ----------
 
@@ -559,22 +614,48 @@ const ACTIONS = {
         await setCurrentPage(http, own.id);
         return;
       }
-      // Live client (2026-11-13): {"canAddCustomPage":true,"customPageCount":1,"ownedPageCount":3,...}
-      const inventory = await http.getOrNull<{ canAddCustomPage?: unknown; ownedPageCount?: unknown }>("/lol-perks/v1/inventory");
-      const owned = inventory?.ownedPageCount;
-      const full =
-        typeof inventory?.canAddCustomPage === "boolean"
-          ? !inventory.canAddCustomPage
-          : Number.isInteger(owned) && pages.filter(isEditablePage).length >= (owned as number);
-      if (full) {
-        throw new ActionError(409, "runePagesFull");
+      await assertRoomForPage(http, pages, "runePagesFull");
+      await createPage(http, page);
+    },
+  },
+  /**
+   * The rune editor: saves the runes (and name) on one of my pages, or makes a new page when no
+   * page is given. Like picking a page in League's own editor, the saved page becomes the current one.
+   */
+  "runes/save": {
+    keys: ["page", "name", "primaryStyleId", "subStyleId", "perkIds"],
+    validate: (input) => void runePageInput(input),
+    async run(input, http, ctx) {
+      const draft = runePageInput(input);
+      if (IN_GAME.has((await getPhase(http)) ?? "")) throw new ActionError(409, "runesInGame");
+      const tree = await ctx.loadout?.runeTree?.();
+      if (!tree) throw new ActionError(503, "runeTreeUnreadable");
+      const problem = pageProblem(tree, draft);
+      if (problem) {
+        log.info(`Rune page refused: ${problem}`);
+        throw new ActionError(400, "runePageInvalid");
       }
-      const created = await http.json<{ id?: unknown }>("POST", RUNE_PAGES, page);
-      if (created.status < 200 || created.status >= 300) {
-        throw new ActionError(502, friendlyLcuError(lcuErrorMessage(Buffer.from(JSON.stringify(created.data ?? {})))) ?? { code: "lcuStatus", params: { status: created.status } });
+      const runes = { primaryStyleId: draft.primaryStyleId, subStyleId: draft.subStyleId, selectedPerkIds: draft.perkIds, current: true };
+      if (draft.page) {
+        const page = await myPage(http, ctx, draft.page);
+        const body = { ...page, ...runes, name: draft.name ?? page.name };
+        if ((await call(http, "PUT", `${RUNE_PAGES}/${page.id}`, body)) === 404) throw new ActionError(409, HANDLE_GONE.page);
+        await setCurrentPage(http, page.id);
+        return;
       }
-      const id = created.data?.id;
-      if (Number.isInteger(id) && (id as number) > 0) await setCurrentPage(http, id as number);
+      await assertRoomForPage(http, await runePages(http), "runePagesFullNew");
+      await createPage(http, { name: draft.name, ...runes });
+    },
+  },
+  "runes/delete": {
+    keys: ["page"],
+    validate: (input) => void handleFrom(input, "page"),
+    async run(input, http, ctx) {
+      const handle = handleFrom(input, "page");
+      if (IN_GAME.has((await getPhase(http)) ?? "")) throw new ActionError(409, "runesInGame");
+      const page = await myPage(http, ctx, handle);
+      if (page.isDeletable === false) throw new ActionError(409, "runePageNoDelete");
+      if ((await call(http, "DELETE", `${RUNE_PAGES}/${page.id}`)) === 404) throw new ActionError(409, HANDLE_GONE.page);
     },
   },
   "invitations/accept": invitationAction("accept"),

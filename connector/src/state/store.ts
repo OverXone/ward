@@ -88,6 +88,7 @@ export interface RawRunePage {
   subStyleId?: unknown;
   selectedPerkIds?: unknown;
   isTemporary?: unknown;
+  isDeletable?: unknown;
 }
 
 /** The subset of a /lol-lobby/v2/received-invitations entry we read. */
@@ -215,8 +216,10 @@ export function deriveRunes(pages: RawRunePage[] | null, current: RawRunePage | 
       primaryStyleId: styleId(p.primaryStyleId),
       subStyleId: styleId(p.subStyleId),
       isEditable: p.isEditable !== false,
+      isDeletable: p.isEditable !== false && p.isDeletable !== false,
       isValid: p.isValid !== false,
       isCurrent: flagged ? p.current === true : p.id === currentId,
+      perkIds: Array.isArray(p.selectedPerkIds) ? p.selectedPerkIds.filter(isId).slice(0, 9) : [],
     }));
   return { pages: [...list.filter((p) => p.isEditable), ...list.filter((p) => !p.isEditable)] };
 }
@@ -425,6 +428,18 @@ export class Store extends EventEmitter {
     if (key === "currentRunePage") this.followCurrentRunePage(value);
   }
 
+  /** Reads the rune pages again (after the phone saved or deleted one, so it sees the change at once). */
+  refreshRunePages(): void {
+    const http = this.http;
+    if (!http) return;
+    const before = this.versions.get("runePages") ?? 0;
+    void http.getOrNull(URI.runePages).then((value) => {
+      // A /pages event that arrived meanwhile is newer; null (error) keeps what we have.
+      if (http !== this.http || value === null || (this.versions.get("runePages") ?? 0) !== before) return;
+      this.setRaw("runePages", value);
+    });
+  }
+
   /**
    * Live client (2026-12-06): switching to a page, or creating one, sends only a /currentpage
    * event, with no /pages event. So the page list's `current` flags follow that event at once, and
@@ -436,14 +451,7 @@ export class Store extends EventEmitter {
       this.raw.runePages = this.raw.runePages.map((p) => ({ ...p, current: p?.id === id }));
       this.recompute();
     }
-    const http = this.http;
-    if (!http) return;
-    const before = this.versions.get("runePages") ?? 0;
-    void http.getOrNull(URI.runePages).then((value) => {
-      // A /pages event that arrived meanwhile is newer; null (error) keeps what we have.
-      if (http !== this.http || value === null || (this.versions.get("runePages") ?? 0) !== before) return;
-      this.setRaw("runePages", value);
-    });
+    this.refreshRunePages();
   }
 
   /** Logs how this champ select works whenever that changes, so a new mode can be supported from the log. */

@@ -7,6 +7,8 @@
  *   npm run mock-lcu -- --locale es_ES     report this client language (default en_US)
  *   npm run mock-lcu -- --game-port 47897  serve the game's live data there instead of 2999
  *                                          (then start the connector with WARD_LIVE_GAME_PORT=47897)
+ *   npm run mock-lcu -- --assets <dir>     serve images saved from a real client (<dir>/lol-game-data/assets/...)
+ *                                          where they exist, instead of plain coloured squares
  *
  * Serves HTTPS + WSS on 127.0.0.1 with a throwaway self-signed cert and writes a
  * lockfile into a temp folder. Shapes are modelled on the real client but
@@ -19,13 +21,14 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import zlib from "node:zlib";
 import selfsigned from "selfsigned";
+import { PERKS, STYLES } from "./rune-data";
 import { WebSocketServer, WebSocket } from "ws";
 
 const noComplete = process.argv.includes("--no-complete");
@@ -35,6 +38,14 @@ const gamePortArg = process.argv.indexOf("--game-port");
 const GAME_PORT = gamePortArg >= 0 ? Number(process.argv[gamePortArg + 1]) : 2999;
 const localeArg = process.argv.indexOf("--locale");
 const LOCALE = localeArg >= 0 ? String(process.argv[localeArg + 1]) : "en_US";
+const assetsArg = process.argv.indexOf("--assets");
+const ASSETS_DIR = assetsArg >= 0 ? path.resolve(String(process.argv[assetsArg + 1])) : null;
+/** An image saved from a real client for this path, if --assets has one. */
+function savedAsset(p: string): Buffer | null {
+  if (!ASSETS_DIR || p.includes("..")) return null;
+  const file = path.join(ASSETS_DIR, p);
+  return file.startsWith(ASSETS_DIR + path.sep) && existsSync(file) ? readFileSync(file) : null;
+}
 /** How long the mock game's loading screen lasts. */
 const LOADING_MS = 4000;
 
@@ -140,21 +151,15 @@ function jpgLike(seed: number): Buffer {
 
 // ---------- runes ----------
 
-const STYLES = [
-  { id: 8000, name: "Precision", color: [200, 170, 80] },
-  { id: 8100, name: "Domination", color: [200, 50, 60] },
-  { id: 8200, name: "Sorcery", color: [110, 110, 230] },
-  { id: 8300, name: "Inspiration", color: [70, 200, 210] },
-  { id: 8400, name: "Resolve", color: [90, 190, 90] },
-] as const;
-const styleIcon = (id: number) => `/lol-game-data/assets/v1/perk-images/Styles/${id}_${STYLES.find((x) => x.id === id)?.name ?? "Style"}.png`;
-const KEYSTONES: Record<number, { id: number; name: string }> = {
-  8000: { id: 8005, name: "Press the Attack" },
-  8100: { id: 8112, name: "Electrocute" },
-  8200: { id: 8214, name: "Summon Aery" },
-  8400: { id: 8437, name: "Grasp of the Undying" },
+const styleIcon = (id: number) => STYLES.find((x) => x.id === id)?.iconPath ?? "/lol-game-data/assets/v1/perk-images/Styles/Style.png";
+const perkInfo = (id: number) => PERKS.find((x) => x.id === id)!;
+const rowsOf = (styleId: number, type: string) => STYLES.find((x) => x.id === styleId)!.slots.filter((x) => x.type === type).map((x) => x.perks);
+/** A complete page League would take: the path's default runes, then the first rune of the secondary's first two rows. */
+const perksFor = (primary: number, sub: number) => {
+  const defaults = STYLES.find((x) => x.id === primary)!.defaultPerks;
+  const subRows = rowsOf(sub, "kMixedRegularSplashable");
+  return [...defaults.slice(0, 4), subRows[0]![0]!, subRows[1]![0]!, ...defaults.slice(6)];
 };
-const perksFor = (primary: number, sub: number) => [KEYSTONES[primary]?.id ?? primary + 1, primary + 11, primary + 21, primary + 31, sub + 12, sub + 22, 5008, 5002, 5001];
 
 let nextPageId = 103;
 /** Owns 3 custom page slots: two used, so the first recommended page gets a new page and later ones reuse it. */
@@ -189,8 +194,8 @@ function recommendedFor(champ: number) {
     primaryPerkStyleId: primary,
     secondaryPerkStyleId: sub,
     recommendationChampionId: champ,
-    keystone: { ...KEYSTONES[primary]!, iconPath: `/lol-game-data/assets/v1/perk-images/Styles/${STYLES.find((x) => x.id === primary)!.name}/${KEYSTONES[primary]!.name.replace(/ /g, "")}.png` },
-    perks: perksFor(primary, sub).map((id) => ({ id, name: `Rune ${id}`, iconPath: `/lol-game-data/assets/v1/perk-images/x/${id}.png` })),
+    keystone: { id: perksFor(primary, sub)[0]!, name: perkInfo(perksFor(primary, sub)[0]!).name, iconPath: perkInfo(perksFor(primary, sub)[0]!).iconPath },
+    perks: perksFor(primary, sub).map((id) => ({ id, name: perkInfo(id).name, iconPath: perkInfo(id).iconPath })),
     summonerSpellIds: [4, 14],
   }));
 }
@@ -985,8 +990,12 @@ async function handle(req: any, res: any): Promise<void> {
     const cur = pages.find((x) => x.current);
     return cur ? json(200, cur) : lcuError(res, 404, "No current page");
   }
-  if (m === "GET" && p === "/lol-perks/v1/styles") return json(200, STYLES.map(({ id, name }) => ({ id, name, iconPath: styleIcon(id), slots: [] })));
-  if (m === "GET" && p === "/lol-perks/v1/inventory") return json(200, { ownedPageCount: OWNED_PAGES });
+  if (m === "GET" && p === "/lol-perks/v1/styles") return json(200, STYLES);
+  if (m === "GET" && p === "/lol-perks/v1/perks") return json(200, PERKS);
+  if (m === "GET" && p === "/lol-perks/v1/inventory") {
+    const custom = pages.filter((x) => x.isEditable).length;
+    return json(200, { canAddCustomPage: custom < OWNED_PAGES, customPageCount: custom, ownedPageCount: OWNED_PAGES });
+  }
   if (m === "PUT" && p === "/lol-perks/v1/currentpage") {
     const target = pages.find((x) => x.id === body);
     if (!target) return lcuError(res, 400, "INVALID_PAGE");
@@ -1004,6 +1013,16 @@ async function handle(req: any, res: any): Promise<void> {
     return json(200, created);
   }
   const pagePut = /^\/lol-perks\/v1\/pages\/(\d+)$/.exec(p);
+  if (m === "DELETE" && pagePut) {
+    const target = pages.find((x) => x.id === Number(pagePut[1]));
+    if (!target) return lcuError(res, 404, "No such page");
+    if (!target.isDeletable) return lcuError(res, 400, "PAGE_NOT_DELETABLE");
+    pages = pages.filter((x) => x !== target);
+    if (target.current && pages[0]) pages[0] = { ...pages[0], current: true };
+    publishPerks();
+    say(`deleted rune page "${target.name}"`);
+    return void res.writeHead(204).end();
+  }
   if (m === "PUT" && pagePut) {
     const i = pages.findIndex((x) => x.id === Number(pagePut[1]));
     if (i < 0) return lcuError(res, 404, "No such page");
@@ -1016,7 +1035,7 @@ async function handle(req: any, res: any): Promise<void> {
   const recommended = /^\/lol-perks\/v1\/recommended-pages\/champion\/(\d+)\/position\/(\w+)\/map\/(\d+)$/.exec(p);
   if (m === "GET" && recommended) return json(200, recommendedFor(Number(recommended[1])));
   if (m === "GET" && /^\/lol-game-data\/assets\/v1\/perk-images\/[\w/]+\.png$/.test(p)) {
-    return void res.writeHead(200, { "Content-Type": "image/png" }).end(jpgLike(p.length));
+    return void res.writeHead(200, { "Content-Type": "image/png" }).end(savedAsset(p) ?? jpgLike(p.length));
   }
 
   // --- invitations & friends ---
