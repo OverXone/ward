@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { ChampionSummary } from "@shared/phone-api";
+import { CHAMPION_POSITIONS, type ChampionPosition, type ChampionSummary } from "@shared/phone-api";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { favorites, toggleFavorite } from "../favorites";
-import { t } from "../i18n";
+import { roleName, t } from "../i18n";
 import { showToast } from "../store";
 import ChampIcon from "./ChampIcon.vue";
 
@@ -14,15 +14,25 @@ const props = defineProps<{
   mode: "pick" | "ban";
   /** Ids that can't be chosen for a specific reason (shown greyed with that reason when searching). */
   reasons?: Map<number, string>;
+  /** Role filter to start with (null or left out: all champions). */
+  initialRole?: ChampionPosition | null;
 }>();
 const emit = defineEmits<{ choose: [id: number] }>();
 
 const search = ref("");
+// Like League's own grid: show only the champions League recommends for one role.
+// Hidden when the client didn't say which roles champions play.
+const role = ref<ChampionPosition | null>(props.initialRole ?? null);
+const hasRoles = computed(() => props.champions.some((c) => c.positions.length));
+const inRole = (c: ChampionSummary) => !role.value || !hasRoles.value || c.positions.includes(role.value);
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const filtered = computed(() => {
   const q = fold(search.value);
-  const matches = props.champions.filter((c) => !q || fold(c.name).includes(q) || fold(c.alias).includes(q));
+  const named = props.champions.filter((c) => !q || fold(c.name).includes(q) || fold(c.alias).includes(q));
+  // A name typed for a champion outside the chosen role still finds it.
+  const inRoleMatches = named.filter(inRole);
+  const matches = q && !inRoleMatches.length ? named : inRoleMatches;
   // When picking, favorites come first (each group stays alphabetical). Not when banning:
   // the champions you like to play are the last ones you want at the top of a ban list.
   const available = matches.filter((c) => props.enabled.has(c.id) && !props.reasons?.has(c.id));
@@ -79,6 +89,19 @@ onBeforeUnmount(pressEnd);
         spellcheck="false"
         enterkeyhint="search"
       />
+      <div v-if="hasRoles" class="roles" role="group" :aria-label="t('role')">
+        <button class="chip" :class="{ on: !role }" :aria-pressed="!role" @click="role = null">{{ t("roleAll") }}</button>
+        <button
+          v-for="r in CHAMPION_POSITIONS"
+          :key="r"
+          class="chip"
+          :class="{ on: role === r }"
+          :aria-pressed="role === r"
+          @click="role = role === r ? null : r"
+        >
+          {{ roleName(r) }}
+        </button>
+      </div>
     </div>
     <p v-if="mode === 'pick' && !favorites.size && filtered.available.length" class="hint">{{ t("favoriteTip") }}</p>
     <div class="grid">
@@ -106,7 +129,13 @@ onBeforeUnmount(pressEnd);
       </button>
     </div>
     <p v-if="!filtered.available.length && !filtered.unavailable.length" class="none">
-      {{ !champions.length ? t("loadingChampions") : search ? t("noChampionMatches") : t("noChampionsAvailable") }}
+      {{
+        !champions.length
+          ? t("loadingChampions")
+          : search || (role && hasRoles)
+            ? t("noChampionMatches")
+            : t("noChampionsAvailable")
+      }}
     </p>
   </section>
 </template>
@@ -123,6 +152,32 @@ onBeforeUnmount(pressEnd);
   z-index: 2;
   padding: 8px 0;
   background: var(--bg);
+}
+.roles {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.roles::-webkit-scrollbar {
+  display: none;
+}
+.chip {
+  flex: none;
+  padding: 6px 12px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chip.on {
+  border-color: var(--gold);
+  color: var(--gold);
 }
 .grid {
   display: grid;

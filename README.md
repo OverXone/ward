@@ -4,7 +4,7 @@ Control your League of Legends client from your phone over your home Wi-Fi. Step
 - accept or decline ready checks, or let Ward accept them for you
 - choose the game mode (or open a lobby) and pick your two roles
 - start or cancel the queue
-- hover, ban and lock in champions, or set pre-picks and pre-bans per role that Ward hovers (and, if you like, locks in) for you
+- hover, ban and lock in champions (filtered by role, like in League), or set pre-picks and pre-bans per role that Ward hovers (and, if you like, locks in) for you
 - in ARAM, reroll and swap with the bench; in modes that offer you a few champions, pick one of them
 - accept, decline or ask for role swaps, pick-order swaps and champion trades
 - choose your summoner spells, skin and chroma
@@ -40,6 +40,7 @@ Good to know:
 - **Dodge timer:** when League puts a delay on your queue (dodge timer, low-priority queue), the lobby and queue screens count it down. You can still tap **Find match**; League starts searching when it ends.
 - **Pre-picks and bans:** in the lobby, tap **Pre-picks** and choose up to three champions to pick for each role (plus **Any role**, used in blind pick and after a role's own choices). Each pick has up to three bans of its own, for when you play it, and each role has up to three **Other bans** for when you play something else. In champion select, Ward hovers the first one that's still available for the role you got: your pick as your intent during planning (teammates see it), on your ban turn the bans for the champion you intend to play (then the other bans), and your pick when it's your turn to pick. It skips champions that are banned or taken, and ones a teammate is showing. Anything you hover yourself is left alone. Locking in is still your tap, unless you turn on **Lock in my pick** or **Lock in my ban** at the bottom of the sheet: then, with 3 seconds left in your turn, Ward locks in what it hovered, if that's still what's showing (a champion you choose yourself is never locked for you). In champion select the phone says when it will, with a **Not this game** button that turns it off until the next champion select. The lists and switches are saved on the PC, so they work even when your phone's screen is off.
 - **Favorite champions:** long-press a champion in the grid to star it. When you're picking, starred champions come first.
+- **Role filter:** the chips under the champion search (**All**, **Top**, **Jungle**, **Mid**, **Bot**, **Support**) show only the champions League recommends for that role, the same list as the role filter in League's own champion grid. A name you search for still shows up if it's outside the chosen role. When you choose pre-picks for a role, the grid starts on that role.
 - **Swaps:** a teammate's swap request pops up with Accept and Decline. To ask someone, tap a teammate with the ⇄ badge.
 - **ARAM:** a **Bench** panel lists the bench champions (tap one to swap) and a **Reroll** button shows how many rerolls you have left. When League offers you only a few champions, the phone shows just those as big tiles.
 - **Spells and skin:** tap a spell under the teams to change it (choosing the other slot's spell swaps them). After you lock in, a **Skin** button lists the skins and chromas you own.

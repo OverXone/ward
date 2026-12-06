@@ -141,6 +141,7 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
       :enabled="enabled"
       :selected="selected"
       :mode="choosing.kind === 'pick' ? 'pick' : 'ban'"
+      :initial-role="choosing.kind === 'pick' && role !== 'ANY' ? role : null"
       @choose="choose"
     />
     <template v-else>

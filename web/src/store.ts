@@ -95,6 +95,9 @@ function onState(state: PhoneState): void {
   // (Re)load the champion list whenever the League client (re)connects.
   if (state.lcu === "connected" && (lastLcuStatus !== "connected" || app.champions.size === 0)) void loadChampions();
   if (state.lcu !== "connected") app.champions = new Map();
+  // Right after League starts it may not know the champions' roles yet: ask again in champ select.
+  else if (state.champSelect && !app.state?.champSelect && app.champions.size && ![...app.champions.values()].some((c) => c.positions.length))
+    void loadChampions();
   lastLcuStatus = state.lcu;
   noteNewChat(app.state?.chat ?? null, state.chat);
   if (state.locale) i18n.clientLocale = state.locale;
