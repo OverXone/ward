@@ -164,6 +164,11 @@ let pages = [
   page(2, "Domination", 8100, 8200, false),
 ];
 
+/** Like the live client (2026-12-06), a switch or a new page sends only a /currentpage event. */
+function publishCurrentPage(): void {
+  set("/lol-perks/v1/currentpage", structuredClone(pages.find((p) => p.current) ?? null));
+}
+
 function publishPerks(): void {
   set("/lol-perks/v1/pages", structuredClone(pages));
   set("/lol-perks/v1/currentpage", structuredClone(pages.find((p) => p.current) ?? null));
@@ -976,7 +981,7 @@ async function handle(req: any, res: any): Promise<void> {
     const target = pages.find((x) => x.id === body);
     if (!target) return lcuError(res, 400, "INVALID_PAGE");
     pages = pages.map((x) => ({ ...x, current: x.id === target.id }));
-    publishPerks();
+    publishCurrentPage();
     return void res.writeHead(204).end();
   }
   if (m === "POST" && p === "/lol-perks/v1/pages") {
@@ -985,7 +990,7 @@ async function handle(req: any, res: any): Promise<void> {
     const created = { ...page(nextPageId++, String(body.name ?? "New page"), body.primaryStyleId, body.subStyleId, true), selectedPerkIds: body.selectedPerkIds };
     if (body.current) pages = pages.map((x) => ({ ...x, current: false }));
     pages.splice(pages.filter((x) => x.isEditable).length, 0, { ...created, current: !!body.current });
-    publishPerks();
+    publishCurrentPage();
     return json(200, created);
   }
   const pagePut = /^\/lol-perks\/v1\/pages\/(\d+)$/.exec(p);

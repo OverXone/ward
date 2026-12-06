@@ -366,4 +366,27 @@ describe("store: runes and invitations", () => {
     store.handleEvent({ uri: URI.invitations, eventType: "Delete", data: null });
     expect(store.state.invitations).toEqual([]);
   });
+
+  it("follows /currentpage events, which the live client sends without a /pages event", async () => {
+    const answers: Record<string, unknown> = { [URI.phase]: "ChampSelect", [URI.runePages]: PAGES, [URI.currentRunePage]: PAGES[2] };
+    const http = { getOrNull: async (p: string) => answers[p] ?? null } as unknown as LcuHttp;
+    const store = new Store();
+    store.setLcuStatus("connected");
+    store.attach(http);
+    for (let i = 0; i < 4; i++) await tick();
+    const current = () => store.state.runes?.pages.find((p) => p.isCurrent)?.name;
+    expect(current()).toBe("Jungle");
+
+    // Switching to an existing page: shown at once, before the list is read again.
+    store.handleEvent({ uri: URI.currentRunePage, eventType: "Update", data: { ...PAGES[1], current: true } });
+    expect(current()).toBe("Mid mage");
+
+    // A page Ward just created: only the re-read list has it.
+    const created = { id: 103, name: "Phone: Evelynn", isEditable: true, current: true, primaryStyleId: 8100, subStyleId: 8300 };
+    answers[URI.runePages] = [...PAGES.map((p) => ({ ...p, current: false })), created];
+    store.handleEvent({ uri: URI.currentRunePage, eventType: "Update", data: created });
+    for (let i = 0; i < 4; i++) await tick();
+    expect(current()).toBe("Phone: Evelynn");
+    store.detach();
+  });
 });
