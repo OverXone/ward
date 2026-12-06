@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { SMITE_SPELL_ID, type SkinOption, type SpellOption } from "@shared/phone-api";
+import { SMITE_SPELL_ID, type RunesView, type SkinOption, type SpellOption } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
 import * as api from "../api";
 import { t } from "../i18n";
 import { run, showToast } from "../store";
 import AssetImage from "./AssetImage.vue";
+import RunesButton from "./RunesButton.vue";
 
-/** My summoner spells (always) and skin (once I have a champion), each opening a picker. */
-const props = defineProps<{ spells: [number, number]; skinId: number; championId: number; canPickSkin: boolean; position: string }>();
+/** My summoner spells and rune page (always) and skin (once I have a champion), each opening a picker. */
+const props = defineProps<{
+  spells: [number, number];
+  skinId: number;
+  championId: number;
+  /** Champion I've locked or hovered: League's rune recommendations are for this one. */
+  runesChampionId: number;
+  canPickSkin: boolean;
+  position: string;
+  runes: RunesView | null;
+}>();
 
 // The spell list rarely changes within a champ select: load once, keep names for the labels.
 // It depends on my role (Smite is for junglers only), so a role swap loads it again.
@@ -109,6 +119,7 @@ async function chooseSkin(id: number) {
         <svg viewBox="0 0 16 16" width="10" height="10"><path fill="currentColor" d="M4 7V5a4 4 0 1 1 8 0v2h1v8H3V7h1Zm2 0h4V5a2 2 0 1 0-4 0v2Z" /></svg>
       </span>
     </button>
+    <RunesButton v-if="runes" :runes="runes" :champion-id="runesChampionId" />
     <button v-if="canPickSkin && skins?.length" class="skin" @click="sheet = { kind: 'skin' }">
       <span class="skin-label">{{ t("skin") }}</span>
       <span class="skin-name">{{ skinName }}</span>

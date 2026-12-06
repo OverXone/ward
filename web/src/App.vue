@@ -92,10 +92,10 @@ async function unpair() {
     <LanguagePicker />
   </StatusScreen>
   <ModeSheet v-if="choosingMode && noLobby" :current-id="null" :party-size="1" @close="choosingMode = false" />
-  <LobbyScreen v-else-if="view.kind === 'lobby'" :lobby="app.state!.lobby" />
+  <LobbyScreen v-else-if="view.kind === 'lobby'" :lobby="app.state!.lobby" :runes="app.state!.runes" />
   <QueueScreen v-else-if="view.kind === 'queue'" :queue="app.state!.queue" :queue-name="app.state!.lobby?.queueName ?? null" />
   <ReadyCheckScreen v-else-if="view.kind === 'ready'" :ready-check="app.state!.readyCheck!" />
-  <ChampSelectScreen v-else-if="view.kind === 'champ'" :cs="app.state!.champSelect!" />
+  <ChampSelectScreen v-else-if="view.kind === 'champ'" :cs="app.state!.champSelect!" :runes="app.state!.runes" />
   <Transition name="toast">
     <div v-if="app.toast" class="toast" :class="app.toast.kind" role="alert">{{ app.toast.text }}</div>
   </Transition>
