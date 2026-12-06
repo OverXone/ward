@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { Champions } from "../src/champions";
+import { describe, expect, it, vi } from "vitest";
+import { Champions, positionsOf } from "../src/champions";
 import type { LcuHttp, LcuResponse } from "../src/lcu/http";
 
 const SUMMARY = "/lol-game-data/assets/v1/champion-summary.json";
+const POSITIONS = "/lol-perks/v1/recommended-champion-positions";
 const LIST = [
   { id: 103, name: "Ahri", alias: "Ahri" },
   { id: 1, name: "Annie", alias: "Annie" },
@@ -70,5 +71,44 @@ describe("Champions", () => {
     expect((await fresh)?.length).toBe(2);
     expect(await again).toBe(await fresh);
     expect(next.counts.summary).toBe(1);
+  });
+
+  it("adds each champion's roles in League's order, and none when the client doesn't know them", async () => {
+    let positions: unknown = null;
+    let summaries = 0;
+    const http = {
+      async getOrNull(path: string) {
+        if (path === SUMMARY) return summaries++, LIST;
+        return path === POSITIONS ? positions : null;
+      },
+    } as unknown as LcuHttp;
+    const c = new Champions();
+    c.attach(http);
+    expect((await c.list())?.map((x) => x.positions)).toEqual([[], []]);
+    // Asked again (not on every call) once the client has them.
+    positions = { "1": { recommendedPositions: ["UTILITY", "MIDDLE"] }, "103": { recommendedPositions: ["MIDDLE", "ARENA"] } };
+    await c.list();
+    expect(summaries).toBe(1);
+    vi.useFakeTimers({ now: Date.now() + 31_000 });
+    try {
+      const list = await c.list();
+      expect(list?.map((x) => [x.name, x.positions])).toEqual([
+        ["Ahri", ["MIDDLE"]],
+        ["Annie", ["MIDDLE", "UTILITY"]],
+      ]);
+      expect(summaries).toBe(2);
+      vi.setSystemTime(Date.now() + 60_000);
+      await c.list();
+      expect(summaries).toBe(2); // has the roles now: no more reloads
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads only the five roles from odd answers", () => {
+    expect(positionsOf(null, 1)).toEqual([]);
+    expect(positionsOf({ "1": "MIDDLE" }, 1)).toEqual([]);
+    expect(positionsOf({ "1": { recommendedPositions: "MIDDLE" } }, 1)).toEqual([]);
+    expect(positionsOf({ "1": { recommendedPositions: ["bottom", "FILL", 7, "top"] } }, 1)).toEqual(["TOP", "BOTTOM"]);
   });
 });

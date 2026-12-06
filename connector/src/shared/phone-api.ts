@@ -283,10 +283,16 @@ export interface PhoneState {
   locale: string | null;
 }
 
+/** The five roles, in the order League's champion grid filter shows them. */
+export const CHAMPION_POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
+export type ChampionPosition = (typeof CHAMPION_POSITIONS)[number];
+
 export interface ChampionSummary {
   id: number;
   name: string;
   alias: string;
+  /** Roles League recommends the champion for (its grid filter uses the same list); [] if unknown. */
+  positions: ChampionPosition[];
 }
 
 /** Messages sent over the phone websocket. */

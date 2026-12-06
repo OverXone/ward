@@ -4,10 +4,23 @@
  */
 
 import type { LcuHttp } from "./lcu/http";
-import type { ChampionSummary } from "./shared/phone-api";
+import { CHAMPION_POSITIONS, type ChampionPosition, type ChampionSummary } from "./shared/phone-api";
 
 const SUMMARY_PATH = "/lol-game-data/assets/v1/champion-summary.json";
+/** { "<championId>": { recommendedPositions: ["MIDDLE", "UTILITY"] } } on a live client (2026-12-06). */
+const POSITIONS_PATH = "/lol-perks/v1/recommended-champion-positions";
 const MAX_ICON_CACHE = 400;
+const ROLES_RETRY_MS = 30_000;
+
+/** The champion's roles from the client's positions map, in League's filter order; [] if unknown. */
+export function positionsOf(map: unknown, id: number): ChampionPosition[] {
+  if (!map || typeof map !== "object") return [];
+  const entry = (map as Record<string, unknown>)[String(id)];
+  const raw = entry && typeof entry === "object" ? (entry as { recommendedPositions?: unknown }).recommendedPositions : null;
+  if (!Array.isArray(raw)) return [];
+  const have = new Set(raw.map((p) => String(p).toUpperCase()));
+  return CHAMPION_POSITIONS.filter((p) => have.has(p));
+}
 
 export class Champions {
   private summary: ChampionSummary[] | null = null;
@@ -15,10 +28,13 @@ export class Champions {
   private icons = new Map<number, Buffer>();
   private loading: Promise<ChampionSummary[] | null> | null = null;
   private http: LcuHttp | null = null;
+  /** When to ask again for roles the client didn't have yet (0: have them, or not loaded). */
+  private retryRolesAt = 0;
 
   attach(http: LcuHttp | null): void {
     this.http = http;
     this.summary = null;
+    this.retryRolesAt = 0;
     this.ids.clear();
     this.icons.clear();
     this.loading = null;
@@ -29,18 +45,29 @@ export class Champions {
   }
 
   async list(): Promise<ChampionSummary[] | null> {
-    if (this.summary) return this.summary;
+    // A list loaded before the client knew the roles is reloaded now and then until it does.
+    if (this.summary && (this.retryRolesAt === 0 || Date.now() < this.retryRolesAt || this.loading)) return this.summary;
     const http = this.http;
     if (!http) return null;
     if (this.loading) return this.loading;
     const loading = (async () => {
-      const raw = await http.getOrNull<{ id?: unknown; name?: unknown; alias?: unknown }[]>(SUMMARY_PATH);
+      const [raw, positions] = await Promise.all([
+        http.getOrNull<{ id?: unknown; name?: unknown; alias?: unknown }[]>(SUMMARY_PATH),
+        // Roles are a nice-to-have: without them the phone just hides its role filter.
+        http.getOrNull<unknown>(POSITIONS_PATH).catch(() => null),
+      ]);
       if (!Array.isArray(raw)) return null;
       const list = raw
         .filter((c) => Number.isInteger(c.id) && (c.id as number) > 0 && typeof c.name === "string")
-        .map((c) => ({ id: c.id as number, name: String(c.name).slice(0, 40), alias: String(c.alias ?? "").slice(0, 40) }))
+        .map((c) => ({
+          id: c.id as number,
+          name: String(c.name).slice(0, 40),
+          alias: String(c.alias ?? "").slice(0, 40),
+          positions: positionsOf(positions, c.id as number),
+        }))
         .sort((a, b) => a.name.localeCompare(b.name));
       if (http !== this.http) return null;
+      this.retryRolesAt = list.some((c) => c.positions.length) ? 0 : Date.now() + ROLES_RETRY_MS;
       this.summary = list;
       this.ids = new Set(list.map((c) => c.id));
       return list;

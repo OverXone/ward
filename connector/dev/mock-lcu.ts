@@ -68,6 +68,12 @@ const CHAMPIONS: { id: number; name: string; alias: string; color: [number, numb
     color: [60 + ((i * 47) % 180), 60 + ((i * 89) % 180), 60 + ((i * 131) % 180)] as [number, number, number],
   })),
 ];
+/** Roles like the live client's /lol-perks/v1/recommended-champion-positions; the rest cycle through the five. */
+const POSITIONS: Record<number, string[]> = {
+  1: ["MIDDLE", "UTILITY"], 22: ["BOTTOM", "UTILITY"], 51: ["BOTTOM"], 64: ["JUNGLE"], 86: ["TOP"], 89: ["UTILITY"],
+  99: ["MIDDLE", "UTILITY"], 103: ["MIDDLE"], 157: ["MIDDLE", "TOP"], 222: ["BOTTOM"], 266: ["TOP"], 412: ["UTILITY"],
+};
+const ROLE_CYCLE = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
 const ALL_IDS = CHAMPIONS.map((c) => c.id);
 /** Every third champion isn't owned, so ARAM's bench shows some with a lock. */
 const OWNED = new Set(ALL_IDS.filter((_, i) => i % 3 !== 2));
@@ -877,6 +883,10 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "GET" && p === "/lol-game-data/assets/v1/champion-summary.json") {
     const list = [{ id: -1, name: "None", alias: "None" }, ...CHAMPIONS.map(({ id, name, alias }) => ({ id, name, alias, squarePortraitPath: `/lol-game-data/assets/v1/champion-icons/${id}.png`, roles: [] }))];
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(list));
+  }
+  if (m === "GET" && p === "/lol-perks/v1/recommended-champion-positions") {
+    const map = Object.fromEntries(CHAMPIONS.map((c, i) => [String(c.id), { recommendedPositions: POSITIONS[c.id] ?? [ROLE_CYCLE[i % 5]] }]));
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(map));
   }
   const icon = /^\/lol-game-data\/assets\/v1\/champion-icons\/(\d+)\.png$/.exec(p);
   if (m === "GET" && icon) {

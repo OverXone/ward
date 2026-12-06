@@ -62,6 +62,7 @@ export const en = {
   roleFill: "Fill",
   roleChoose: "Choose",
   roleAny: "Any role",
+  roleAll: "All",
   firstRole: "First role",
   secondRole: "Second role",
   notNeeded: "Not needed",

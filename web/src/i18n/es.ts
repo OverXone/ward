@@ -80,6 +80,7 @@ export const es: Dict = {
   roleFill: "Rellenar",
   roleChoose: "Elegir",
   roleAny: "Cualquier posición",
+  roleAll: "Todos",
   firstRole: "Posición principal",
   secondRole: "Posición secundaria",
   notNeeded: "No hace falta",

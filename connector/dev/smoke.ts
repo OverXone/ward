@@ -188,8 +188,9 @@ async function main() {
   await waitFor("ChampSelect", () => state?.phase === "ChampSelect" && state.champSelect);
 
   // --- champions & icons ---
-  const champs = (await (await fetch(base + "/api/champions", { headers: { Authorization: `Bearer ${token}` } })).json()) as { id: number }[];
+  const champs = (await (await fetch(base + "/api/champions", { headers: { Authorization: `Bearer ${token}` } })).json()) as { id: number; positions: string[] }[];
   check(champs.length > 20 && !champs.some((c) => c.id <= 0), "champion list proxied (id -1 filtered)");
+  check(String(champs.find((c) => c.id === 1)?.positions) === "MIDDLE,UTILITY", "champion roles for the role filter");
   const icon = await fetch(base + "/api/champions/103/icon", { headers: { Authorization: `Bearer ${token}` } });
   check(icon.status === 200 && icon.headers.get("content-type") === "image/png", "champion icon proxied");
   check((await fetch(base + "/api/champions/999999/icon", { headers: { Authorization: `Bearer ${token}` } })).status === 404, "unknown champion icon → 404");
