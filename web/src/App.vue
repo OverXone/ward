@@ -132,7 +132,8 @@ async function unpair() {
   left: 16px;
   right: 16px;
   bottom: calc(96px + var(--safe-bottom));
-  z-index: 20;
+  /* Above sheets and the rune editor, so their errors aren't hidden behind them. */
+  z-index: 60;
   margin: 0 auto;
   max-width: 520px;
   padding: 12px 14px;

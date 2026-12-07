@@ -109,13 +109,35 @@ async function main() {
   await waitFor("rune pages", () => state?.runes?.pages.length);
   const pageNamed = (name: string) => state!.runes!.pages.find((p) => p.name === name);
   check(pageNamed("Jungle")?.isCurrent && pageNamed("Precision")?.isEditable === false, "rune pages pushed (current + presets)");
-  check(!JSON.stringify(state!.runes).includes("101"), "rune page ids never reach the phone");
+  // Pages carry their rune ids (game data, e.g. 9101); the page ids themselves never go out.
+  const pagesOnly = state!.runes!.pages.map(({ perkIds: _runes, ...page }) => page);
+  check(!JSON.stringify(pagesOnly).includes("101") && !JSON.stringify(state!.runes).includes('"id"'), "rune page ids never reach the phone");
   check((await act("runes/select", { page: 101 })).status === 400, "raw rune page id refused");
   check((await act("runes/select", { page: pageNamed("Mid mage")!.handle })).status === 204, "select rune page");
   await waitFor("page switched", () => pageNamed("Mid mage")?.isCurrent);
   check((await get<{ name: string }[]>("/api/runes/styles")).length === 5, "rune paths listed");
   const styleIcon = await fetch(base + "/api/styles/8200/image", { headers: { Authorization: `Bearer ${token}` } });
   check(styleIcon.status === 200 && styleIcon.headers.get("content-type") === "image/png", "rune path icon proxied");
+
+  // --- rune editor ---
+  const tree = await get<{ styles: { id: number; defaultPerks: number[]; defaultSubStyle: number }[]; perks: { id: number }[] }>("/api/runes/tree");
+  check(tree.styles.length === 5 && tree.perks.length > 60, "rune tree listed for the editor");
+  const runeIcon = await fetch(base + "/api/perks/8005/image", { headers: { Authorization: `Bearer ${token}` } });
+  check(runeIcon.status === 200, "rune icon proxied");
+  check((await get<{ canAddPage: boolean }>("/api/runes/inventory")).canAddPage === true, "room for a new page reported");
+  const precision = tree.styles.find((x) => x.id === 8000)!;
+  const editPage = { primaryStyleId: 8000, subStyleId: precision.defaultSubStyle, perkIds: precision.defaultPerks };
+  check((await act("runes/save", { page: pageNamed("Mid mage")!.handle, ...editPage })).status === 204, "edit the runes on a page");
+  await waitFor("page edited", () => pageNamed("Mid mage")?.perkIds.join() === precision.defaultPerks.join() && pageNamed("Mid mage")?.isCurrent);
+  check(pageNamed("Mid mage")!.primaryStyleId === 8000, "edited page shows its new path");
+  check((await act("runes/save", { page: pageNamed("Mid mage")!.handle, ...editPage, subStyleId: 8000 })).status === 400, "invalid page refused");
+  check((await act("runes/save", { name: "Smoke page", ...editPage })).status === 204, "make a new page");
+  await waitFor("new page", () => pageNamed("Smoke page")?.isCurrent);
+  check((await get<{ canAddPage: boolean }>("/api/runes/inventory")).canAddPage === false, "no room after the last slot is used");
+  check((await act("runes/save", { name: "One too many", ...editPage })).status === 409, "a page past the slots refused");
+  check((await act("runes/delete", { page: pageNamed("Smoke page")!.handle })).status === 204, "delete a page");
+  await waitFor("page deleted", () => !pageNamed("Smoke page"));
+  check((await act("runes/delete", { page: pageNamed("Precision")!.handle })).status === 409, "presets can't be deleted");
 
   // --- friends & invitations ---
   const friends = await get<{ handle: string; name: string; canInvite: boolean }[]>("/api/friends");

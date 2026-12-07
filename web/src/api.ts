@@ -15,6 +15,7 @@ import type {
   SkinOption,
   SpellOption,
 } from "@shared/phone-api";
+import type { RuneTree } from "@shared/runes";
 import { t, tMsg } from "./i18n";
 
 // The key this phone got when it paired. The PC remembers it, so it keeps working after Ward restarts.
@@ -125,6 +126,8 @@ export type ActionName =
   | "champ-select/swap/cancel"
   | "runes/select"
   | "runes/recommended"
+  | "runes/save"
+  | "runes/delete"
   | "invitations/accept"
   | "invitations/decline"
   | "lobby/invite"
@@ -165,6 +168,18 @@ export function fetchRuneStyles(): Promise<RuneStyleOption[]> {
   return styles;
 }
 
+let runeTree: Promise<RuneTree> | null = null;
+/** Every path, row and rune for the rune editor: fetched once per page load (retried after a failure). */
+export function fetchRuneTree(): Promise<RuneTree> {
+  runeTree ??= getJson<RuneTree>("/api/runes/tree").catch((e) => {
+    runeTree = null;
+    throw e;
+  });
+  return runeTree;
+}
+
+/** Whether League has room for one more rune page (null = it didn't say). */
+export const fetchRuneInventory = () => getJson<{ canAddPage: boolean | null }>("/api/runes/inventory");
 export const fetchRecommendedRunes = () => getJson<RecommendedRunes[]>("/api/runes/recommended");
 export const fetchFriends = () => getJson<FriendOption[]>("/api/friends");
 export const fetchQueues = () => getJson<QueueOption[]>("/api/queues");

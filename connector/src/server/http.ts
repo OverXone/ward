@@ -195,6 +195,16 @@ export function createRequestHandler(deps: ServerDeps) {
         const list = await deps.loadout.runeStyles();
         return list ? sendJson(res, 200, list) : sendError(res, 503, "runeStylesUnreadable");
       }
+      if (path === "/api/runes/tree") {
+        const tree = await deps.loadout.runeTree();
+        return tree ? sendJson(res, 200, tree) : sendError(res, 503, "runeTreeUnreadable");
+      }
+      if (path === "/api/runes/inventory") {
+        // Whether League has room for a new page (null = it didn't say; the save then tells).
+        const http = deps.getLcu();
+        const inv = http ? await http.getOrNull<{ canAddCustomPage?: unknown }>("/lol-perks/v1/inventory") : null;
+        return sendJson(res, 200, { canAddPage: typeof inv?.canAddCustomPage === "boolean" ? inv.canAddCustomPage : null });
+      }
       if (path === "/api/runes/recommended") {
         // [] when not in champ select or League has nothing to suggest: that's not an error for the phone.
         return sendJson(res, 200, (await deps.loadout.recommendedRunes()) ?? []);
@@ -297,6 +307,8 @@ export function createRequestHandler(deps: ServerDeps) {
       }
       log.info(`Action ${name} ok`);
       if (name === "chat/send") deps.store.chat.refreshSoon(); // show the sent message right away
+      // League may announce only the new current page, not the edit or the deletion (see store.ts).
+      if (name === "runes/save" || name === "runes/delete" || name === "runes/recommended") deps.store.refreshRunePages();
       res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;
