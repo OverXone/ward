@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AutoAccept } from "../src/auto-accept";
+import { AutoAccept, PHONE_SEEN_MS } from "../src/auto-accept";
 import type { LcuHttp } from "../src/lcu/http";
 import { Store, URI } from "../src/state/store";
 
@@ -10,16 +10,36 @@ const tick = () => new Promise((r) => setImmediate(r));
 const event = (uri: string, data: unknown) => ({ uri, eventType: "Update", data });
 const readyCheck = (playerResponse = "None", timer = 0) => event(URI.readyCheck, { state: "InProgress", playerResponse, timer });
 
-async function setup(opts: { phones?: number; file?: string | null } = {}) {
+async function setup(opts: { online?: boolean; file?: string | null } = {}) {
   const store = new Store();
   store.setLcuStatus("connected");
   // Answers a phase, so the store doesn't keep re-reading everything (which would clear the ready check).
-  store.attach({ getOrNull: async (p: string) => (p === URI.phase ? "Lobby" : null) } as unknown as LcuHttp);
+  const lcu = { phase: "Lobby" };
+  store.attach({ getOrNull: async (p: string) => (p === URI.phase ? lcu.phase : null) } as unknown as LcuHttp);
   await tick();
-  const phones = { n: opts.phones ?? 1 };
+  const clock = { t: 1_000_000 };
+  /** online: a phone has the page open now; leftAt: when the last one closed it. */
+  const phones = { online: opts.online ?? true, leftAt: null as number | null };
   const accept = vi.fn(async () => undefined);
-  const auto = new AutoAccept({ file: opts.file ?? null, store, phonesOnline: () => phones.n, accept, delayMs: 2000 });
-  return { store, phones, accept, auto };
+  const auto = new AutoAccept({
+    file: opts.file ?? null,
+    store,
+    phoneLastSeen: () => (phones.online ? clock.t : phones.leftAt),
+    accept,
+    delayMs: 2000,
+    now: () => clock.t,
+  });
+  // A phase change makes the store re-read everything; let that finish before the ready check.
+  const setPhase = async (phase: string) => {
+    lcu.phase = phase;
+    store.handleEvent(event(URI.phase, phase));
+    for (let i = 0; i < 5; i++) await tick();
+  };
+  const leave = () => {
+    phones.online = false;
+    phones.leftAt = clock.t;
+  };
+  return { store, phones, accept, auto, clock, setPhase, leave };
 }
 
 describe("auto-accept", () => {
@@ -54,16 +74,74 @@ describe("auto-accept", () => {
     expect(accept).toHaveBeenCalledTimes(2);
   });
 
-  it("doesn't accept when no phone is connected, but does if one connects in time", async () => {
-    const { store, accept, auto, phones } = await setup({ phones: 0 });
+  it("doesn't accept when no phone ever had Ward open, but does if one connects in time", async () => {
+    const { store, accept, auto, phones } = await setup({ online: false });
     auto.set(true);
     store.handleEvent(readyCheck());
     await vi.advanceTimersByTimeAsync(3000);
     expect(accept).not.toHaveBeenCalled();
-    phones.n = 1;
+    phones.online = true;
     store.handleEvent(readyCheck("None", 4));
     await vi.advanceTimersByTimeAsync(2000);
     expect(accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts when the phone was there during the queue but its browser is in the background now", async () => {
+    const { store, accept, auto, clock, setPhase, leave } = await setup();
+    auto.set(true);
+    await setPhase("Matchmaking");
+    clock.t += 30_000;
+    leave(); // switched to another app: the page's connection closes
+    clock.t += 5 * 60_000;
+    await setPhase("ReadyCheck");
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("still counts the phone when the match pops again after someone else declined", async () => {
+    const { store, accept, auto, clock, setPhase, leave } = await setup();
+    auto.set(true);
+    await setPhase("Matchmaking");
+    clock.t += 1000;
+    leave();
+    await setPhase("ReadyCheck");
+    store.handleEvent(readyCheck());
+    store.handleEvent(readyCheck("Declined")); // I declined this one myself on the PC
+    await vi.advanceTimersByTimeAsync(3000);
+    store.handleEvent({ uri: URI.readyCheck, eventType: "Delete", data: null });
+    await setPhase("Matchmaking");
+    clock.t += 60_000;
+    await setPhase("ReadyCheck");
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't count a phone that left before the queue started", async () => {
+    const { store, accept, auto, clock, setPhase, leave } = await setup();
+    auto.set(true);
+    leave();
+    clock.t += 1000;
+    await setPhase("Matchmaking"); // queued from the PC
+    clock.t += 60_000;
+    await setPhase("ReadyCheck");
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("doesn't count a phone last seen too long ago, even during this queue", async () => {
+    const { store, accept, auto, clock, setPhase, leave } = await setup();
+    auto.set(true);
+    await setPhase("Matchmaking");
+    clock.t += 1000;
+    leave();
+    clock.t += PHONE_SEEN_MS + 1000;
+    await setPhase("ReadyCheck");
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(accept).not.toHaveBeenCalled();
   });
 
   it("leaves it alone when I answer during the delay, or switch it off", async () => {
