@@ -1,9 +1,14 @@
 /**
  * Optional auto-accept for ready checks, switched on and off from the phone.
  *
- * It only accepts while at least one phone is connected, so a match is never accepted for
- * someone who walked away from both the PC and the phone. It waits a moment first, so the phone
- * still buzzes and Decline still works. The setting is saved in %APPDATA%\Ward\settings.json.
+ * It only accepts if a phone had Ward open at some point during this queue, and in the last
+ * PHONE_SEEN_MS, so a match is never accepted for someone who walked away from both the PC and
+ * the phone. The phone doesn't have to be connected right now: phones close the page's connection
+ * as soon as the browser goes to the background (another app, screen off), which is exactly when
+ * someone waiting for a match is doing something else on their phone.
+ *
+ * It waits a moment first, so the phone still buzzes and Decline still works. The setting is
+ * saved in %APPDATA%\Ward\settings.json.
  */
 
 import { readFileSync } from "node:fs";
@@ -13,16 +18,19 @@ import type { PhoneState } from "./shared/phone-api";
 import type { Store } from "./state/store";
 
 export const AUTO_ACCEPT_DELAY_MS = 2000;
+/** How long ago a phone may have last been connected and still count. */
+export const PHONE_SEEN_MS = 15 * 60_000;
 
 export interface AutoAcceptOptions {
   /** null keeps the setting in memory only (tests). */
   file: string | null;
   store: Store;
-  /** How many phones have the page open right now. */
-  phonesOnline: () => number;
+  /** When a phone last had the page open: now while one does, null if never. */
+  phoneLastSeen: () => number | null;
   /** Accepts the ready check (re-checks it with League first). */
   accept: () => Promise<void>;
   delayMs?: number;
+  now?: () => number;
 }
 
 function readSetting(file: string | null): boolean {
@@ -41,6 +49,8 @@ export class AutoAccept {
   /** This ready check was already accepted (or tried). */
   private done = false;
   private skipLogged = false;
+  /** When this queue started (first seen queueing or with a match found), null outside a queue. */
+  private queueStart: number | null = null;
   private readonly onChange = (s: PhoneState) => this.check(s);
 
   constructor(private readonly opts: AutoAcceptOptions) {
@@ -57,7 +67,7 @@ export class AutoAccept {
     if (on === this.on) return;
     this.on = on;
     this.save();
-    log.info(on ? "Auto-accept is on (while a phone is connected)" : "Auto-accept is off");
+    log.info(on ? "Auto-accept is on (when a phone had Ward open during the queue)" : "Auto-accept is off");
     this.opts.store.setAutoAccept(on);
     this.check(this.opts.store.state);
   }
@@ -86,7 +96,26 @@ export class AutoAccept {
     return s.readyCheck?.state === "InProgress" && s.readyCheck.playerResponse === "None";
   }
 
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  /** A match that pops again after someone else declined is still the same queue. */
+  private trackQueue(s: PhoneState): void {
+    const queueing = s.phase === "Matchmaking" || s.phase === "ReadyCheck" || AutoAccept.waiting(s);
+    if (!queueing) this.queueStart = null;
+    else if (this.queueStart === null) this.queueStart = this.now();
+  }
+
+  /** A phone had Ward open during this queue, recently enough. */
+  private phoneAround(): boolean {
+    const seen = this.opts.phoneLastSeen();
+    if (seen === null || this.queueStart === null) return false;
+    return seen >= this.queueStart && this.now() - seen <= PHONE_SEEN_MS;
+  }
+
   private check(s: PhoneState): void {
+    this.trackQueue(s);
     if (!AutoAccept.waiting(s)) {
       // Answered (on the phone or the PC) or over: ready for the next one.
       this.cancel();
@@ -96,9 +125,9 @@ export class AutoAccept {
     }
     if (!this.on) return this.cancel();
     if (this.timer || this.done) return;
-    if (this.opts.phonesOnline() === 0) {
+    if (!this.phoneAround()) {
       // Checked again on the next state change, so a phone that reconnects in time still counts.
-      if (!this.skipLogged) log.info("Match found, but no phone is connected, so it isn't auto-accepted");
+      if (!this.skipLogged) log.info("Match found, but no phone had Ward open during this queue, so it isn't auto-accepted");
       this.skipLogged = true;
       return;
     }
@@ -108,7 +137,7 @@ export class AutoAccept {
 
   private async fire(): Promise<void> {
     this.timer = null;
-    if (!this.on || !AutoAccept.waiting(this.opts.store.state) || this.opts.phonesOnline() === 0) return;
+    if (!this.on || !AutoAccept.waiting(this.opts.store.state) || !this.phoneAround()) return;
     this.done = true;
     try {
       await this.opts.accept();

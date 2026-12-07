@@ -98,7 +98,7 @@ export const en = {
   prepicks: "Pre-picks",
   findMatch: "Find match",
   autoAccept: "Auto-accept match",
-  autoAcceptHint: "Only while this page is open",
+  autoAcceptHint: "Needs Ward opened during the queue",
 
   // game modes
   groupPvP: "PvP",

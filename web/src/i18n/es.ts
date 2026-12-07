@@ -116,7 +116,7 @@ export const es: Dict = {
   prepicks: "Preselecciones",
   findMatch: "Buscar partida",
   autoAccept: "Aceptar partida automáticamente",
-  autoAcceptHint: "Solo mientras esta página esté abierta",
+  autoAcceptHint: "Requiere abrir Ward durante la cola",
 
   // game modes
   groupPvP: "JcJ",

@@ -33,9 +33,18 @@ function reject(socket: Duplex, status: string): void {
   socket.destroy();
 }
 
-export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): { close(): void; count(): number } {
+export interface PhoneSocket {
+  close(): void;
+  /** Phones signed in on the socket right now (pages open, screen on). */
+  count(): number;
+  /** When a phone was last connected: now while one is, null if none has been since Ward started. */
+  lastSeen(): number | null;
+}
+
+export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): PhoneSocket {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const clients = new Set<WebSocket>();
+  let lastLeft: number | null = null;
   const alive = new WeakMap<WebSocket, boolean>();
   const phoneOf = new WeakMap<WebSocket, string>();
 
@@ -91,7 +100,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): {
 
     ws.on("close", () => {
       clearTimeout(timer);
-      clients.delete(ws);
+      if (clients.delete(ws)) lastLeft = Date.now();
     });
     ws.on("error", () => ws.terminate());
   }
@@ -123,8 +132,8 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): {
   }, HEARTBEAT_MS);
 
   return {
-    /** Phones signed in on the socket right now (pages open, screen on). */
     count: () => clients.size,
+    lastSeen: () => (clients.size > 0 ? Date.now() : lastLeft),
     close() {
       clearInterval(heartbeat);
       deps.store.off("change", onChange);

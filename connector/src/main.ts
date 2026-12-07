@@ -287,7 +287,7 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
   const autoAccept = new AutoAccept({
     file: path.join(defaultDataDir(), "settings.json"),
     store,
-    phonesOnline: () => phoneSocket.count(),
+    phoneLastSeen: () => phoneSocket.lastSeen(),
     accept: () => runAction("ready-check/accept", undefined, { http: manager.http }),
   });
   // The same checks as a hover or lock from the phone.

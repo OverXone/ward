@@ -14,7 +14,7 @@ import { FailureLimiter, Pairing } from "../src/server/auth";
 import { Devices } from "../src/server/devices";
 import { createHttpServer, expectedHost } from "../src/server/http";
 import { lanCandidates } from "../src/server/net";
-import { attachPhoneSocket } from "../src/server/phone-ws";
+import { attachPhoneSocket, type PhoneSocket } from "../src/server/phone-ws";
 import { Store } from "../src/state/store";
 
 const lanIp = lanCandidates()[0]?.address;
@@ -25,7 +25,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
   const pairing = new Pairing();
   const store = new Store();
   let server: http.Server;
-  let socket: { close(): void };
+  let socket: PhoneSocket;
   let port = 0;
   let host = "";
   let code = "";
@@ -240,6 +240,22 @@ describe.skipIf(!lanIp)("LAN server", () => {
     expect(JSON.parse(msg)).toMatchObject({ type: "state", state: { lcu: "searching" } });
     expect(online).toContain("test phone"); // Ward hides its start window to the tray on this
     ws.close();
+  });
+
+  it("websocket: remembers when the last phone left", async () => {
+    const ws = new WebSocket(`ws://${host}/ws`, { origin: `http://${host}` });
+    await new Promise((r) => ws.on("open", r));
+    ws.send(JSON.stringify({ type: "auth", token }));
+    await new Promise((r) => ws.once("message", r));
+    expect(socket.count()).toBeGreaterThan(0);
+    expect(Math.abs((socket.lastSeen() ?? 0) - Date.now())).toBeLessThan(1000); // now, while connected
+    ws.close();
+    for (let i = 0; i < 50 && socket.count() > 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(socket.count()).toBe(0);
+    const left = socket.lastSeen();
+    expect(left).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(socket.lastSeen()).toBe(left); // stays at the moment it left
   });
 
   it("locks out an IP after repeated bad tokens", async () => {
