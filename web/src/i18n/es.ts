@@ -336,10 +336,11 @@ export const es: Dict = {
   addBanFor: (p) => `Añadir un baneo para ${p.name}`,
   ban: "Baneo",
   removeBan: (p) => `Quitar el baneo ${p.name}`,
+  moveEarlier: (p) => `Subir ${p.name} en el orden`,
   otherBans: "Otros baneos",
   otherBansNote: "Cuando juegas con un campeón que no está arriba, o después de los baneos de ese campeón.",
   addBan: "Añadir un baneo",
-  tryNext: "Si uno está baneado o elegido, Ward prueba con el siguiente.",
+  tryNext: "Ward los prueba en orden: si uno está baneado o elegido, prueba con el siguiente. Usa las flechas para adelantar uno.",
 
   // confirmar automáticamente, en la selección de campeón
   autoLockArmedPick: (p) => `Ward lo confirma cuando queden ${p.seconds} s`,

@@ -318,10 +318,11 @@ export const en = {
   addBanFor: (p: { name: string }) => `Add a ban for ${p.name}`,
   ban: "Ban",
   removeBan: (p: { name: string }) => `Remove ban ${p.name}`,
+  moveEarlier: (p: { name: string }) => `Move ${p.name} earlier`,
   otherBans: "Other bans",
   otherBansNote: "When you play something that isn't above, or after a pick's own bans.",
   addBan: "Add a ban",
-  tryNext: "If one is banned or taken, Ward tries the next.",
+  tryNext: "Ward tries them in order: if one is banned or taken, it tries the next. Use the arrows to move one earlier.",
 
   // auto-lock, in champion select
   autoLockArmedPick: (p: { seconds: number }) => `Ward locks this in with ${p.seconds}s left`,
