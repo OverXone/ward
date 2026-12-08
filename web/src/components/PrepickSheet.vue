@@ -120,6 +120,20 @@ async function remove(slot: Slot) {
   await save(l);
 }
 
+/** Swaps the entry at `slot` with the one before it. A pick takes its own bans along. */
+async function moveEarlier(slot: Slot) {
+  const i = slot.kind === "pickBan" ? slot.sub : slot.index;
+  if (i < 1) return;
+  const l = copy(current.value);
+  const swap = <T,>(arr: T[]) => ([arr[i - 1], arr[i]] = [arr[i]!, arr[i - 1]!]);
+  if (slot.kind === "pick") {
+    swap(l.picks);
+    swap(l.pickBans);
+  } else if (slot.kind === "pickBan") swap(l.pickBans[slot.index]!);
+  else swap(l.bans);
+  await save(l);
+}
+
 const lockSeconds = AUTO_LOCK_BEFORE_MS / 1000;
 async function toggleAutoLock(type: "pick" | "ban") {
   const now = app.state?.autoLock;
@@ -177,6 +191,7 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
               <span class="name">{{ id ? championName(id) : i === 0 ? t("addPick") : t("backupPick") }}</span>
             </button>
             <button v-if="id" class="remove" :disabled="busy" :aria-label="t('removeChampion', { name: championName(id) })" @click="remove({ kind: 'pick', index: i })">×</button>
+            <button v-if="id && i > 0" class="move" :disabled="busy" :aria-label="t('moveEarlier', { name: championName(id) })" @click="moveEarlier({ kind: 'pick', index: i })">↑</button>
           </div>
           <div v-if="id" class="mini-slots" :aria-label="t('bansWhenPlaying', { name: championName(id) })">
             <div v-for="(b, j) in withEmpty(current.pickBans[i] ?? [])" :key="j" class="slot">
@@ -192,6 +207,7 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
                 <span class="name">{{ b ? championName(b) : t("ban") }}</span>
               </button>
               <button v-if="b" class="remove" :disabled="busy" :aria-label="t('removeBan', { name: championName(b) })" @click="remove({ kind: 'pickBan', index: i, sub: j })">×</button>
+              <button v-if="b && j > 0" class="move" :disabled="busy" :aria-label="t('moveEarlier', { name: championName(b) })" @click="moveEarlier({ kind: 'pickBan', index: i, sub: j })">‹</button>
             </div>
           </div>
         </div>
@@ -214,6 +230,7 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
               <span class="name">{{ id ? championName(id) : t("addBan") }}</span>
             </button>
             <button v-if="id" class="remove" :disabled="busy" :aria-label="t('removeChampion', { name: championName(id) })" @click="remove({ kind: 'ban', index: i })">×</button>
+            <button v-if="id && i > 0" class="move" :disabled="busy" :aria-label="t('moveEarlier', { name: championName(id) })" @click="moveEarlier({ kind: 'ban', index: i })">‹</button>
           </div>
         </div>
       </section>
@@ -348,7 +365,8 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
 .small-plus {
   font-size: 20px;
 }
-.remove {
+.remove,
+.move {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -360,5 +378,10 @@ const withEmpty = (list: number[]) => Array.from({ length: Math.min(MAX_PREPICKS
   color: inherit;
   font-size: 16px;
   line-height: 1;
+}
+.move {
+  right: auto;
+  left: -6px;
+  color: var(--gold);
 }
 </style>
