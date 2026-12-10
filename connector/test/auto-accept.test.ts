@@ -118,6 +118,51 @@ describe("auto-accept", () => {
     expect(accept).toHaveBeenCalledTimes(1);
   });
 
+  it("still counts the phone when someone dodges champ select and the queue carries on", async () => {
+    for (const viaLobby of [false, true]) {
+      const { store, accept, auto, clock, setPhase, leave } = await setup();
+      auto.set(true);
+      await setPhase("Matchmaking");
+      clock.t += 60_000;
+      await setPhase("ChampSelect");
+      clock.t += 60_000;
+      leave(); // screen off while picking
+      clock.t += 30_000;
+      if (viaLobby) {
+        await setPhase("Lobby");
+        clock.t += 2000;
+      }
+      await setPhase("Matchmaking");
+      clock.t += 60_000;
+      await setPhase("ReadyCheck");
+      store.handleEvent(readyCheck());
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(accept).toHaveBeenCalledTimes(1);
+      auto.close();
+    }
+  });
+
+  it("starts a new queue after a game, or after staying in the lobby after champ select", async () => {
+    for (const between of ["InProgress", "Lobby"]) {
+      const { store, accept, auto, clock, setPhase, leave } = await setup();
+      auto.set(true);
+      await setPhase("Matchmaking");
+      await setPhase("ChampSelect");
+      clock.t += 1000;
+      leave();
+      await setPhase(between);
+      clock.t += 5 * 60_000;
+      await setPhase("Lobby");
+      await setPhase("Matchmaking"); // queued again from the PC
+      clock.t += 60_000;
+      await setPhase("ReadyCheck");
+      store.handleEvent(readyCheck());
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(accept).not.toHaveBeenCalled();
+      auto.close();
+    }
+  });
+
   it("doesn't count a phone that left before the queue started", async () => {
     const { store, accept, auto, clock, setPhase, leave } = await setup();
     auto.set(true);

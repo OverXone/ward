@@ -20,6 +20,8 @@ import type { Store } from "./state/store";
 export const AUTO_ACCEPT_DELAY_MS = 2000;
 /** How long ago a phone may have last been connected and still count. */
 export const PHONE_SEEN_MS = 15 * 60_000;
+/** After a dodge, how long a stop in the lobby may last and the next search still be the same queue. */
+export const DODGE_GRACE_MS = 30_000;
 
 export interface AutoAcceptOptions {
   /** null keeps the setting in memory only (tests). */
@@ -51,6 +53,10 @@ export class AutoAccept {
   private skipLogged = false;
   /** When this queue started (first seen queueing or with a match found), null outside a queue. */
   private queueStart: number | null = null;
+  /** The last queueing phase seen was champ select. */
+  private inChampSelect = false;
+  /** When champ select ended without a game (a dodge), null otherwise. */
+  private dodgedAt: number | null = null;
   private readonly onChange = (s: PhoneState) => this.check(s);
 
   constructor(private readonly opts: AutoAcceptOptions) {
@@ -100,11 +106,29 @@ export class AutoAccept {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** A match that pops again after someone else declined is still the same queue. */
+  /**
+   * A match that pops again after someone else declined is still the same queue, and so is one
+   * after someone dodged champ select: League sends everyone else back to the queue, sometimes
+   * through the lobby for a moment.
+   */
   private trackQueue(s: PhoneState): void {
-    const queueing = s.phase === "Matchmaking" || s.phase === "ReadyCheck" || AutoAccept.waiting(s);
-    if (!queueing) this.queueStart = null;
-    else if (this.queueStart === null) this.queueStart = this.now();
+    const now = this.now();
+    const inChampSelect = s.phase === "ChampSelect";
+    const queueing = s.phase === "Matchmaking" || s.phase === "ReadyCheck" || inChampSelect || AutoAccept.waiting(s);
+    if (queueing) {
+      if (this.dodgedAt !== null && now - this.dodgedAt > DODGE_GRACE_MS) this.queueStart = null;
+      this.dodgedAt = null;
+      this.queueStart ??= now;
+      this.inChampSelect = inChampSelect;
+      return;
+    }
+    if (this.inChampSelect && (s.phase === "Lobby" || s.phase === "None")) {
+      this.dodgedAt ??= now; // champ select ended without a game: the queue may carry on
+      return;
+    }
+    this.queueStart = null;
+    this.dodgedAt = null;
+    this.inChampSelect = false;
   }
 
   /** A phone had Ward open during this queue, recently enough. */

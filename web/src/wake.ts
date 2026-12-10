@@ -51,20 +51,32 @@ async function acquire(): Promise<void> {
       // refused (battery saver, no tap yet): fall back to the video
     }
   }
-  video ??= makeVideo();
-  if (!video.paused) return;
+  const v = (video ??= makeVideo());
+  if (!v.paused) return;
   try {
-    await video.play();
-    if (!wanted) video.pause();
+    await v.play();
+    if (!wanted || video !== v) dropVideo(v);
   } catch {
     // needs a tap first; the next tap tries again
   }
 }
 
+/**
+ * Pausing isn't enough: some phone browsers keep the screen on while a video is still loaded on
+ * the page, paused or not. So the video is unloaded and removed, and made again when needed.
+ */
+function dropVideo(v: HTMLVideoElement): void {
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+  v.remove();
+  if (video === v) video = null;
+}
+
 function release(): void {
   void lock?.release().catch(() => undefined);
   lock = null;
-  video?.pause();
+  if (video) dropVideo(video);
 }
 
 /** Keep the screen on (true) or let it turn off as usual (false). */
