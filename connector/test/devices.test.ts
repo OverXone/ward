@@ -135,3 +135,37 @@ describe("Pairing QR ticket", () => {
     expect(p.ticketActive).toBe(true);
   });
 });
+
+describe("Devices pending pairings", () => {
+  it("lists a phone only after it first uses its key, and reports it once", () => {
+    const d = new Devices({ file: null });
+    const seen: string[] = [];
+    d.on("confirmed", (p, via) => seen.push(`${p.name}/${via}`));
+    const { key } = d.addPending("Android · Chrome", "code");
+    expect(d.list()).toHaveLength(0);
+    expect(d.verify(key, false)).toBeNull(); // a peek doesn't confirm it
+    expect(d.verify(key)?.name).toBe("Android · Chrome");
+    expect(d.verify(key)).not.toBeNull();
+    expect(d.list()).toHaveLength(1);
+    expect(seen).toEqual(["Android · Chrome/code"]);
+  });
+
+  it("drops a pairing the phone never used", () => {
+    let now = 1_000_000;
+    const d = new Devices({ file: null, now: () => now });
+    const { key } = d.addPending("phone", "qr");
+    now += 3 * 60_000;
+    expect(d.verify(key)).toBeNull();
+    expect(d.list()).toHaveLength(0);
+  });
+
+  it("replaces the phone's old entry only once the new key is used", () => {
+    const d = new Devices({ file: null });
+    const old = d.add("phone");
+    const fresh = d.addPending("phone", "code", old.key);
+    expect(d.verify(old.key)).not.toBeNull(); // still paired while the new key is unused
+    d.verify(fresh.key);
+    expect(d.verify(old.key)).toBeNull();
+    expect(d.list()).toHaveLength(1);
+  });
+});

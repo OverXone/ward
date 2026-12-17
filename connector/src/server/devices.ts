@@ -27,6 +27,16 @@ export interface Phone {
   lastSeenAt: number;
 }
 
+/** A pairing the phone hasn't used yet. Kept in memory only, dropped if unused. */
+interface PendingPhone {
+  phone: Phone;
+  via: "qr" | "code";
+  replaces?: string;
+}
+
+/** How long a freshly paired phone has to actually connect before the pairing is dropped. */
+const PENDING_MS = 2 * 60_000;
+
 interface FileShape {
   version: 1;
   address?: string;
@@ -93,8 +103,9 @@ export function phoneName(userAgent: string | undefined): string {
   return browser ? `${device} · ${browser}` : device;
 }
 
-export class Devices extends EventEmitter<{ removed: [ids: string[]] }> {
+export class Devices extends EventEmitter<{ removed: [ids: string[]]; confirmed: [phone: Phone, via: "qr" | "code"] }> {
   private phones: Phone[] = [];
+  private pending: PendingPhone[] = [];
   private lastAddress: string | undefined;
   private readonly file: string | null;
   private readonly now: () => number;
@@ -138,13 +149,60 @@ export class Devices extends EventEmitter<{ removed: [ids: string[]] }> {
     return { id: phone.id, key };
   }
 
+  /**
+   * Pairs a phone that only counts once it uses its key (see `verify`). If the reply with the key
+   * never reaches the phone, it isn't listed as paired, and the pairing is dropped after 2 minutes.
+   * A re-pairing phone's old entry is replaced at that point too, not before.
+   */
+  addPending(name: string, via: "qr" | "code", replacingKey?: unknown): { id: string; key: string } {
+    this.dropStalePending();
+    const replaces = typeof replacingKey === "string" ? this.verify(replacingKey, false)?.id : undefined;
+    const key = generateToken();
+    const t = this.now();
+    const phone: Phone = {
+      id: randomBytes(6).toString("hex"),
+      name: name.replace(/[^\x20-\x7e·]/g, "").slice(0, 40) || "Phone",
+      hash: hashKey(key).toString("hex"),
+      createdAt: t,
+      lastSeenAt: t,
+    };
+    this.pending.push({ phone, via, replaces });
+    if (this.pending.length > this.max) this.pending.shift();
+    return { id: phone.id, key };
+  }
+
+  private dropStalePending(): void {
+    const t = this.now();
+    this.pending = this.pending.filter((p) => t - p.phone.createdAt <= PENDING_MS);
+  }
+
+  /** The first use of a pending phone's key makes it a paired phone. */
+  private confirm(key: string): Phone | null {
+    this.dropStalePending();
+    const h = hashKey(key);
+    const i = this.pending.findIndex((p) => timingSafeEqual(h, Buffer.from(p.phone.hash, "hex")));
+    if (i < 0) return null;
+    const [{ phone, via, replaces }] = this.pending.splice(i, 1) as [PendingPhone];
+    if (replaces) this.remove(replaces);
+    phone.lastSeenAt = this.now();
+    this.phones.push(phone);
+    if (this.phones.length > this.max) {
+      const dropped = this.sorted().slice(this.max).map((p) => p.id);
+      this.phones = this.phones.filter((p) => !dropped.includes(p.id));
+      this.emit("removed", dropped);
+    }
+    this.save();
+    this.emit("confirmed", phone, via);
+    return phone;
+  }
+
   /** The phone this key belongs to, or null. Compares against every entry in constant time. */
   verify(key: unknown, touch = true): Phone | null {
     if (typeof key !== "string" || key.length < 16 || key.length > 128) return null;
     const h = hashKey(key);
     let found: Phone | null = null;
     for (const p of this.phones) if (timingSafeEqual(h, Buffer.from(p.hash, "hex")) && !found) found = p;
-    if (!found) return null;
+    if (!found) return touch ? this.confirm(key) : null;
     if (this.now() - found.lastSeenAt > this.maxIdleMs) {
       this.remove(found.id);
       return null;
