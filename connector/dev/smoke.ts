@@ -159,7 +159,7 @@ async function main() {
 
   // --- lobby controls when someone else leads ---
   await waitFor("host named", () => state?.lobby?.members.some((m) => !m.isMe && m.isLeader && m.name === "DuoPartner"));
-  check(state!.lobby!.members.every((m) => Object.keys(m).sort().join() === "handle,isLeader,isMe,name"), "lobby members carry only a handle, a name and who leads");
+  check(state!.lobby!.members.every((m) => Object.keys(m).sort().join() === "handle,iconId,isLeader,isMe,name"), "lobby members carry only a handle, a name, an icon and who leads");
   const lobbyHost = state!.lobby!.members.find((m) => !m.isMe)!;
   const meHandle = state!.lobby!.members.find((m) => m.isMe)!.handle;
   check(!state!.lobby!.canKick, "can't kick when someone else leads");
