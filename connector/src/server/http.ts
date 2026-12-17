@@ -132,6 +132,10 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 
 export function createRequestHandler(deps: ServerDeps) {
   const host = expectedHost(deps);
+  deps.devices.on("confirmed", (phone, via) => {
+    log.info(`Phone paired (${phone.name})`);
+    deps.onPaired?.(phone, via);
+  });
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, ip: string): Promise<void> {
     if (deps.limiter.isLocked(ip)) return sendError(res, 429, "tooManyAttempts");
@@ -145,11 +149,11 @@ export function createRequestHandler(deps: ServerDeps) {
       if (ok) {
         deps.limiter.succeed(ip);
         const name = phoneName(req.headers["user-agent"]);
-        const { id, key } = deps.devices.add(name, body.previous);
+        // The phone only counts as paired once it uses the key (the "confirmed" event), so a reply
+        // that never reaches it doesn't leave a phone listed that can't connect.
+        const { key } = deps.devices.addPending(name, viaQr ? "qr" : "code", body.previous);
         addSecret(key);
-        log.info(`Phone paired with ${viaQr ? "the QR code" : "a code"} from ${ip} (${name})`);
-        const phone = deps.devices.list().find((p) => p.id === id);
-        if (phone) deps.onPaired?.(phone, viaQr ? "qr" : "code");
+        log.info(`Pairing accepted (${viaQr ? "QR code" : "code"}) from ${ip} (${name}); waiting for the phone to connect`);
         return sendJson(res, 200, { token: key });
       }
       deps.limiter.fail(ip);
@@ -407,7 +411,9 @@ export function createHttpServer(deps: ServerDeps): http.Server {
         ? `${ip} tried to connect with https://. Use http://${deps.host}:${deps.port} (plain http) on the phone.`
         : `Malformed request from ${ip}: ${err.code ?? err.message}`,
     );
-    if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    // A timeout is a 408, not a 400 (the phone would show "Request failed (400)" for it).
+    const status = err.code === "ERR_HTTP_REQUEST_TIMEOUT" ? "408 Request Timeout" : "400 Bad Request";
+    if (socket.writable) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     else socket.destroy();
   });
   return server;
