@@ -31,7 +31,7 @@ import {
 } from "./state/champ-select";
 import { log } from "./log";
 import { benchAllowed } from "./ownership";
-import { canChangeMode, championIds, URI, type RawLobby } from "./state/store";
+import { canChangeMode, canKick, championIds, isMyMember, lobbyMembers, URI, type RawLobby } from "./state/store";
 
 /**
  * A refused action. Carries a message code the phone translates; `{ text }` is for answers only a
@@ -73,7 +73,7 @@ export interface ActionContext {
   };
   /** Champions I can play (owned, rented, free), or null when not known. See ownership.ts. */
   playable?: () => ReadonlySet<number> | null;
-  /** Maps the phone's opaque handles back to rune pages, invitations and friends. */
+  /** Maps the phone's opaque handles back to rune pages, invitations, friends and lobby members. */
   handles?: Handles;
 }
 
@@ -313,12 +313,13 @@ function chatText(input: Input): string {
   return text;
 }
 
-// ---------- handles (rune pages, invitations, friends) ----------
+// ---------- handles (rune pages, invitations, friends, lobby members) ----------
 
 const HANDLE_GONE: Record<HandleKind, MsgCode> = {
   page: "pageGone",
   invite: "inviteGone",
   friend: "friendGone",
+  member: "memberGone",
 };
 
 function handleFrom(input: Input, key: string): string {
@@ -357,6 +358,44 @@ function rolesFrom(input: Input): [Role, Role] {
 }
 
 const memberCount = (lobby: RawLobby | null) => (Array.isArray(lobby?.members) ? lobby.members.length : 0);
+
+// ---------- leaving the lobby, removing players, handing over the lead ----------
+
+/** The lobby I'm in, read again from the client. Not while queued: League wants the queue left first. */
+async function myLobby(http: LcuHttp): Promise<RawLobby> {
+  const phase = await getPhase(http);
+  if (phase === "Matchmaking") throw new ActionError(409, "leaveQueueFirst");
+  if (phase === "ChampSelect" || IN_GAME.has(phase ?? "")) throw new ActionError(409, "finishGameFirst");
+  if (phase !== "Lobby") throw new ActionError(409, "notInLobby");
+  const lobby = await http.getOrNull<RawLobby>(URI.lobby);
+  if (!lobby) throw new ActionError(409, "notInLobby");
+  return lobby;
+}
+
+/** Kick or promote a member the phone points at by handle. Endpoints from the client's API list (2026-12-17). */
+function memberAction(verb: "kick" | "promote"): ActionDef {
+  return {
+    keys: ["member"],
+    validate: (input) => void handleFrom(input, "member"),
+    async run(input, http, ctx) {
+      const summonerId = resolveHandle(ctx, "member", handleFrom(input, "member"));
+      if (typeof summonerId !== "number" || !Number.isSafeInteger(summonerId) || summonerId <= 0) {
+        throw new ActionError(500, { text: "invalid summoner id" });
+      }
+      const lobby = await myLobby(http);
+      if (verb === "kick" ? !canKick(lobby) : !lobby.localMember?.isLeader) {
+        throw new ActionError(409, verb === "kick" ? "leaderKicks" : "leaderPromotes");
+      }
+      // Re-check against the live member list: still in this lobby, and not me.
+      const member = lobbyMembers(lobby).find((m) => m.summonerId === summonerId);
+      if (!member) throw new ActionError(409, "memberGone");
+      if (isMyMember(lobby, member)) throw new ActionError(400, "notYourself");
+      if (verb === "promote" && member.isLeader === true) return;
+      const status = await call(http, "POST", `/lol-lobby/v2/lobby/members/${summonerId}/${verb}`);
+      if (status === 404) throw new ActionError(502, verb === "kick" ? "kickUnsupported" : "promoteUnsupported");
+    },
+  };
+}
 
 // ---------- runes ----------
 
@@ -684,6 +723,17 @@ const ACTIONS = {
       if (status === 404) throw new ActionError(502, "inviteUnsupported");
     },
   },
+  "lobby/leave": {
+    keys: [],
+    async run(_input, http) {
+      await myLobby(http);
+      if ((await call(http, "DELETE", URI.lobby)) !== 404) return;
+      // 404: the lobby may have closed in the meantime, which is what was asked for.
+      if (await http.getOrNull<RawLobby>(URI.lobby)) throw new ActionError(502, "leaveUnsupported");
+    },
+  },
+  "lobby/kick": memberAction("kick"),
+  "lobby/promote": memberAction("promote"),
   "lobby/mode": {
     keys: ["queueId"],
     validate: (input) => void positiveInt(input, "queueId"),

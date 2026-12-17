@@ -386,7 +386,7 @@ function teammateWrites(): void {
   if (!lobbyChat) return say("no chat open (press l or c first)");
   if (!lobbyMembers.some((m) => m.summonerId === 2001)) {
     lobbyMembers.push({ summonerId: 2001, puuid: FRIENDS[0]!.puuid });
-    publishLobby(((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? 420, true);
+    publishLobby(currentQueue());
     postChat(lobbyChat, friendSender(2001), "joined_room", "system");
   }
   postChat(lobbyChat, friendSender(2001), "ready? <b>not bold</b>");
@@ -429,9 +429,27 @@ function toNone(): void {
   set(URIS.phase, "None");
 }
 
+/** DELETE /lol-lobby/v2/lobby: out of the lobby and its chat; runes and the rest stay. */
+function leaveLobby(): void {
+  clearTimers();
+  sentInvites = [];
+  closeChat(lobbyChat);
+  lobbyChat = null;
+  lobbyMembers = [];
+  leaderId = 1002;
+  set(URIS.lobby, null);
+  set(URIS.search, null);
+  set(URIS.phase, "None");
+  say("left the lobby");
+}
+
 // Lobby members carry no name (like LolLobbyLobbyParticipantDto on a live client); chat names come from the participants.
 let lobbyMembers: { summonerId: number; puuid: string }[] = [];
-function publishLobby(queueId: number, leader: boolean): void {
+/** Who leads the party (1002 = me). Handing over the lead (promote) changes it. */
+let leaderId = 1002;
+const currentQueue = () => ((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? 420;
+function publishLobby(queueId: number): void {
+  const leader = leaderId === 1002;
   const q = QUEUE_LIST.find((x) => x.id === queueId);
   const rolesDone = !q?.showPositionSelector || (myRoles[0] !== "UNSELECTED" && (myRoles[0] === "FILL" || myRoles[1] !== "UNSELECTED"));
   set(URIS.lobby, {
@@ -441,13 +459,14 @@ function publishLobby(queueId: number, leader: boolean): void {
       isLeader: leader,
       allowedInviteOthers: leader,
       allowedChangeActivity: leader,
+      allowedKickOthers: leader,
       puuid: "mock-puuid",
       summonerId: 1002,
       firstPositionPreference: q?.showPositionSelector ? myRoles[0] : "UNSELECTED",
       secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED",
     },
     gameConfig: { queueId, gameMode: q?.gameMode ?? "CLASSIC", showPositionSelector: !!q?.showPositionSelector, showQuickPlaySlotSelection: !!q?.showQuickPlaySlotSelection },
-    members: structuredClone(lobbyMembers),
+    members: lobbyMembers.map((m) => ({ ...m, isLeader: m.summonerId === leaderId })),
     multiUserChatId: lobbyChat,
     multiUserChatPassword: "secret-chat-pw",
   });
@@ -466,18 +485,19 @@ function toLobby(queueId = 420, leader = true, others: number[] = [], fresh = tr
   }
   if (fresh || !lobbyMembers.length) {
     lobbyMembers = [{ summonerId: 1002, puuid: "mock-puuid" }, ...others.map((summonerId) => ({ summonerId, puuid: friendSender(summonerId).puuid }))];
+    leaderId = leader ? 1002 : (others[0] ?? 1002);
   }
   set(URIS.session, null);
   set(URIS.readyCheck, null);
   set(URIS.search, null);
-  publishLobby(queueId, leader);
+  publishLobby(queueId);
   set(URIS.phase, "Lobby");
-  say(`phase Lobby (queue ${queueId}${leader ? "" : ", not leader"})`);
+  say(`phase Lobby (queue ${queueId}${leaderId === 1002 ? "" : ", not leader"})`);
 }
 
 /** Back to the same lobby (queue cancelled, ready check declined). */
 function backToLobby(): void {
-  toLobby(((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? 420, true, [], false);
+  toLobby(currentQueue(), true, [], false);
 }
 
 function toQueue(): void {
@@ -971,6 +991,30 @@ async function handle(req: any, res: any): Promise<void> {
     toLobby(q.id, true, [], phase !== "Lobby");
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(state[URIS.lobby]));
   }
+  if (m === "DELETE" && p === "/lol-lobby/v2/lobby") {
+    if (state[URIS.phase] !== "Lobby" && state[URIS.phase] !== "Matchmaking") return lcuError(res, 404, "LOBBY_NOT_FOUND");
+    leaveLobby();
+    return void res.writeHead(204).end();
+  }
+  const member = /^\/lol-lobby\/v2\/lobby\/members\/(\d+)\/(kick|promote)$/.exec(p);
+  if (m === "POST" && member) {
+    const id = Number(member[1]);
+    if (state[URIS.phase] !== "Lobby") return lcuError(res, 404, "LOBBY_NOT_FOUND");
+    if (leaderId !== 1002) return lcuError(res, 400, "NOT_LEADER");
+    if (id === 1002) return lcuError(res, 400, "INVALID_SUMMONER");
+    if (!lobbyMembers.some((x) => x.summonerId === id)) return lcuError(res, 404, "MEMBER_NOT_FOUND");
+    const name = FRIENDS.find((f) => f.summonerId === id)?.gameName ?? String(id);
+    if (member[2] === "kick") {
+      lobbyMembers = lobbyMembers.filter((x) => x.summonerId !== id);
+      postChat(lobbyChat, friendSender(id), "left_room", "system");
+      say(`removed ${name} from the lobby`);
+    } else {
+      leaderId = id;
+      say(`${name} leads the party now (press l for a new lobby you lead)`);
+    }
+    publishLobby(currentQueue());
+    return void res.writeHead(204).end();
+  }
   if (m === "PUT" && p === "/lol-lobby/v2/lobby/members/localMember/position-preferences") {
     const lobby = state[URIS.lobby] as any;
     if (state[URIS.phase] !== "Lobby" || !lobby) return lcuError(res, 404, "No lobby");
@@ -978,7 +1022,7 @@ async function handle(req: any, res: any): Promise<void> {
     const second = body?.secondPreference ?? "UNSELECTED";
     if (!ROLES.includes(first) || !ROLES.includes(second) || (first === second && first !== "UNSELECTED")) return lcuError(res, 400, "INVALID_POSITION_PREFERENCES");
     myRoles = [first, second];
-    publishLobby(lobby.gameConfig.queueId, lobby.localMember.isLeader);
+    publishLobby(lobby.gameConfig.queueId);
     say(`roles ${first} / ${second}`);
     return void res.writeHead(201).end();
   }
@@ -1091,7 +1135,7 @@ async function handle(req: any, res: any): Promise<void> {
         sent.state = "Accepted";
         lobbyMembers.push({ summonerId: id, puuid: friendSender(id).puuid });
         postChat(lobbyChat, friendSender(id), "joined_room", "system");
-        publishLobby(((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? 420, true);
+        publishLobby(currentQueue());
         say(`${name} joined your lobby`);
       });
     }

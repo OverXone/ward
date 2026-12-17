@@ -117,6 +117,13 @@ export const MESSAGES = {
   partySameRoleMine: (p: { role: string }) => `You and a teammate both have ${roleWord(p.role)} as first role. One of you needs to change it.`,
   partySameRoleOthers: (p: { role: string }) => `Two teammates both have ${roleWord(p.role)} as first role. One of them needs to change it.`,
   partyRolesDontFit: "Your party's roles don't fit together. Check the lobby on your PC.",
+  memberGone: "That player isn't in your lobby anymore",
+  leaderKicks: "Only the party leader can remove players",
+  leaderPromotes: "Only the party leader can hand over the lead",
+  notYourself: "You can't do that to yourself",
+  leaveUnsupported: "This League client can't leave the lobby from here. Use your PC.",
+  kickUnsupported: "This League client can't remove players from here. Use your PC.",
+  promoteUnsupported: "This League client can't change the party leader from here. Use your PC.",
 
   // chat
   chatEmpty: "Write something first",
