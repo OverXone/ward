@@ -15,6 +15,7 @@
  * simplified; the real client is the source of truth.
  *
  * Keys: l=lobby  q=queue  r=ready check  c=champ select  n=finish current turn  g=in game  0=none  h=help
+ *       e = the game ends (stats, then the honor and end-of-game screens, where Play again works)
  *       s / o / t = a teammate asks you to swap roles / pick order / champions
  *       i = a friend invites you to their lobby   w = a teammate writes in the lobby / champ select chat
  *       f = freeze (stop answering HTTP, like a hung client); f again to thaw
@@ -807,6 +808,20 @@ function toGame(): void {
   say(`phase GameStart -> InProgress, loading screen for ${LOADING_MS / 1000}s`);
 }
 
+/** The queue of the last game, for Play again (League keeps the mode). */
+let lastGameQueue = 420;
+
+/** The game ends: WaitingForStats, then the honor vote (PreEndOfGame), then the stats screen (EndOfGame). */
+function endGame(): void {
+  clearTimers();
+  lastGameQueue = ((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? lastGameQueue;
+  set(URIS.lobby, null);
+  set(URIS.phase, "WaitingForStats");
+  later(2000, () => set(URIS.phase, "PreEndOfGame"));
+  later(5000, () => set(URIS.phase, "EndOfGame"));
+  say("phase WaitingForStats -> PreEndOfGame (2 s) -> EndOfGame (5 s)");
+}
+
 // ---------- the game's Live Client Data API ----------
 
 /** When the mock game finishes loading (it sends GameStart). */
@@ -958,6 +973,12 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "POST" && (p === "/lol-lobby/v2/eligibility/party" || p === "/lol-lobby/v2/eligibility/self")) {
     const size = p.endsWith("party") && state[URIS.phase] === "Lobby" ? lobbyMembers.length : 1;
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(eligibility(size)));
+  }
+  if (m === "POST" && p === "/lol-lobby/v2/play-again") {
+    const phase = state[URIS.phase];
+    if (phase !== "PreEndOfGame" && phase !== "EndOfGame") return lcuError(res, 400, "INVALID_GAMEFLOW_STATE");
+    toLobby(lastGameQueue);
+    return void res.writeHead(204).end();
   }
   if (m === "POST" && p === "/lol-lobby/v2/lobby") {
     const phase = state[URIS.phase];
@@ -1263,6 +1284,7 @@ if (process.stdin.isTTY) {
     else if (k === "m") toChooseOne();
     else if (k === "n") finishCurrentTurn();
     else if (k === "g") toGame();
+    else if (k === "e") endGame();
     else if (k === "f") toggleFreeze();
     else if (k === "s") incomingSwap("positionSwaps", 1);
     else if (k === "o") incomingSwap("pickOrderSwaps", 4);
@@ -1283,6 +1305,6 @@ if (process.stdin.isTTY) {
       a: toAram,
       m: toChooseOne,
     };
-    ({ l: () => toLobby(), q: toQueue, r: toReadyCheck, c: toChampSelect, n: finishCurrentTurn, g: toGame, "0": toNone, x: cleanup, ...swaps } as Record<string, () => void>)[k]?.();
+    ({ l: () => toLobby(), q: toQueue, r: toReadyCheck, c: toChampSelect, n: finishCurrentTurn, g: toGame, e: endGame, "0": toNone, x: cleanup, ...swaps } as Record<string, () => void>)[k]?.();
   });
 }

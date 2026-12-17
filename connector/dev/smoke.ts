@@ -275,6 +275,16 @@ async function main() {
   check((await act("invitations/accept", { invitation: state!.invitations[0]!.handle })).status === 409, "can't join a lobby mid-game");
   check((await act("invitations/decline", { invitation: state!.invitations[0]!.handle })).status === 204, "can decline mid-game");
 
+  // --- the game ends: Play again from the phone ---
+  check((await act("lobby/play-again")).status === 409, "no Play again while the game is on");
+  mockKey("e");
+  await waitFor("stats loading", () => state?.phase === "WaitingForStats");
+  check((await act("lobby/play-again")).status === 409, "no Play again while the stats load");
+  await waitFor("honor screen", () => state?.phase === "PreEndOfGame", 10_000);
+  check((await act("lobby/play-again")).status === 204, "Play again from the end-of-game screen");
+  await waitFor("lobby after Play again", () => state?.phase === "Lobby" && state.lobby?.queueId === 420, 10_000);
+  check(true, "back in a lobby in the same mode");
+
   // --- reconnect ---
   mock.kill();
   await waitFor("disconnect noticed", () => state?.lcu === "searching", 15_000);

@@ -337,6 +337,8 @@ function resolveHandle(ctx: ActionContext, kind: HandleKind, handle: string): st
 
 /** League's in-game phases: nothing here should change loadout or lobby then. */
 const IN_GAME = new Set(["GameStart", "InProgress", "Reconnect"]);
+/** The phases that show League's end-of-game screens, where "Play again" is offered. */
+export const AFTER_GAME = new Set(["PreEndOfGame", "EndOfGame"]);
 
 // ---------- lobby mode and roles ----------
 
@@ -462,6 +464,17 @@ const ACTIONS = {
       const rc = await http.getOrNull<{ state?: string }>(URI.readyCheck);
       if (rc?.state !== "InProgress") throw new ActionError(409, "noReadyCheck");
       await call(http, "POST", "/lol-matchmaking/v1/ready-check/decline");
+    },
+  },
+  /**
+   * The end-of-game screen's "Play again": back to a lobby in the same mode, with the same party
+   * (each player's client rejoins on its own). League offers it on the honor and stats screens.
+   */
+  "lobby/play-again": {
+    keys: [],
+    async run(_input, http) {
+      if (!AFTER_GAME.has((await getPhase(http)) ?? "")) throw new ActionError(409, "gameNotOver");
+      if ((await call(http, "POST", "/lol-lobby/v2/play-again")) === 404) throw new ActionError(502, "playAgainUnsupported");
     },
   },
   "queue/start": {

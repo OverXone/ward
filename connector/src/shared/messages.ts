@@ -99,6 +99,8 @@ export const MESSAGES = {
   finishGameFirst: "Finish your champion select or game first",
   openLobbyFirst: "Open a lobby first",
   notInLobby: "Not in a lobby",
+  gameNotOver: "The game isn't over yet",
+  playAgainUnsupported: "This League client can't do Play again from Ward",
   notInQueue: "Not in queue",
   leaveQueueFirst: "Leave the queue first",
   noReadyCheck: "No ready check in progress",
