@@ -14,6 +14,7 @@ import { HANDLE_RE, type HandleKind, type Handles } from "./handles";
 import { lcuErrorMessage, type HttpMethod, type LcuHttp } from "./lcu/http";
 import type { RuneRecommendation } from "./loadout";
 import { listQueues } from "./queues";
+import { honorablePlayers, samePuuid, type RawBallot } from "./post-game";
 import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
 import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
 import { PAGE_PERKS, pageProblem, RUNE_PAGE_NAME_MAX, type RunePageDraft, type RuneTree } from "./shared/runes";
@@ -301,6 +302,53 @@ function swapAction(verb: SwapVerb): ActionDef {
   };
 }
 
+// ---------- honor ----------
+
+const HONOR_BALLOT = "/lol-honor-v2/v1/ballot";
+/** The honor League's own vote gives (see sendHonor). */
+export const HONOR_TYPE = "HEART";
+
+/**
+ * The client lists two ways to honor (API list, 2026-12-17): POST /lol-honor-v2/v1/honor-player
+ * { summonerId, puuid, honorType, gameId }, and POST /lol-honor/v1/honor { recipientPuuid, honorType },
+ * whose shape is the one the ballot lists honors in. Neither was tried from Ward yet, so the first is
+ * tried, then the second, and the honor only counts once the ballot lists it.
+ */
+async function sendHonor(http: LcuHttp, ballot: RawBallot, target: { puuid?: unknown; summonerId?: unknown }): Promise<void> {
+  const puuid = target.puuid as string;
+  const listed = async () => {
+    for (let i = 0; i < 4; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 300));
+      const now = await http.getOrNull<RawBallot>(HONOR_BALLOT);
+      if ((now?.honoredPlayers ?? []).some((h) => samePuuid(h?.recipientPuuid, puuid))) return true;
+    }
+    return false;
+  };
+  const attempts: [string, Record<string, unknown>][] = [
+    [
+      "/lol-honor-v2/v1/honor-player",
+      { puuid, honorType: HONOR_TYPE, ...(typeof ballot.gameId === "number" ? { gameId: ballot.gameId } : {}), ...(typeof target.summonerId === "number" ? { summonerId: target.summonerId } : {}) },
+    ],
+    ["/lol-honor/v1/honor", { recipientPuuid: puuid, honorType: HONOR_TYPE }],
+  ];
+  let lastError: unknown = null;
+  for (const [path, body] of attempts) {
+    try {
+      const status = await call(http, "POST", path, body);
+      if (status !== 404 && (await listed())) {
+        log.info(`Honored a player (${path})`);
+        return;
+      }
+      log.info(`Honor: POST ${path} answered ${status}, but the ballot doesn't list the honor`);
+    } catch (e) {
+      lastError = e;
+      log.info(`Honor: POST ${path} was refused (${(e as Error).message})`);
+    }
+  }
+  if (lastError instanceof ActionError) throw lastError;
+  throw new ActionError(502, "honorNotTaken");
+}
+
 // ---------- chat ----------
 
 /** The message the phone wants to send, as one line of plain text. */
@@ -320,6 +368,7 @@ const HANDLE_GONE: Record<HandleKind, MsgCode> = {
   invite: "inviteGone",
   friend: "friendGone",
   member: "memberGone",
+  player: "playerGone",
 };
 
 function handleFrom(input: Input, key: string): string {
@@ -514,6 +563,23 @@ const ACTIONS = {
     async run(_input, http) {
       if (!AFTER_GAME.has((await getPhase(http)) ?? "")) throw new ActionError(409, "gameNotOver");
       if ((await call(http, "POST", "/lol-lobby/v2/play-again")) === 404) throw new ActionError(502, "playAgainUnsupported");
+    },
+  },
+  /** Honors a player from the end-of-game screen, like clicking them in League's honor vote. */
+  "honor/player": {
+    keys: ["player"],
+    validate: (input) => void handleFrom(input, "player"),
+    async run(input, http, ctx) {
+      const puuid = resolveHandle(ctx, "player", handleFrom(input, "player"));
+      // League's honor vote is open only on its first end-of-game screen.
+      if ((await getPhase(http)) !== "PreEndOfGame") throw new ActionError(409, "honorClosed");
+      const ballot = await http.getOrNull<RawBallot>(HONOR_BALLOT);
+      // Only "no votes at all" is refused here: League itself refuses a vote I don't have.
+      const votes = ballot?.votePool?.votes;
+      if (typeof votes !== "number" || votes <= 0) throw new ActionError(409, "noHonorsLeft");
+      const target = honorablePlayers(ballot).find((p) => samePuuid(p.puuid, puuid));
+      if (!target) throw new ActionError(409, "cantHonorPlayer");
+      await sendHonor(http, ballot!, target);
     },
   },
   "queue/start": {

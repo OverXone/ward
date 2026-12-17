@@ -223,7 +223,7 @@ export function createRequestHandler(deps: ServerDeps) {
         const list = http ? await listQueues(http) : null;
         return list ? sendJson(res, 200, list) : sendError(res, 503, "modesUnreadable");
       }
-      const image = /^\/api\/(spell|skin|style|perk)s\/(\d{1,9})\/image$/.exec(path);
+      const image = /^\/api\/(spell|skin|style|perk|item)s\/(\d{1,9})\/image$/.exec(path);
       if (image) {
         const img = await deps.loadout.image(image[1] as ImageKind, Number(image[2]));
         if (!img) return sendError(res, 404, "no image");

@@ -17,9 +17,14 @@ import { emptyPrepicks } from "../prepicks";
 import { readPlayableChampions } from "../ownership";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
 import { LiveGameWatch, type LiveGameOptions } from "../live-game";
+import { derivePostGame, gameIdOf, postGameChatMembers, type RawBallot, type RawEog, type RawMastery } from "../post-game";
 
 /** Phases in which a game has been launched: the game itself says whether it's still loading. */
 const GAME_PHASES: ReadonlySet<string> = new Set(["GameStart", "InProgress"]);
+/** League's end-of-game screens: honor vote (PreEndOfGame), then the scoreboard (EndOfGame). */
+const POST_GAME_PHASES: ReadonlySet<string> = new Set(["PreEndOfGame", "EndOfGame"]);
+/** How often the end-of-game data is read again while League hasn't sent all of it. */
+const POST_GAME_POLL_MS = 2500;
 
 export const URI = {
   phase: "/lol-gameflow/v1/gameflow-phase",
@@ -36,6 +41,10 @@ export const URI = {
   invitations: "/lol-lobby/v2/received-invitations",
   /** The few champions League offers me in choose-from-a-few modes (allowSubsetChampionPicks). */
   subset: "/lol-lobby-team-builder/champ-select/v1/subset-champion-list",
+  /** League's end-of-game screen (see post-game.ts). */
+  eog: "/lol-end-of-game/v1/eog-stats-block",
+  ballot: "/lol-honor-v2/v1/ballot",
+  mastery: "/lol-end-of-game/v1/champion-mastery-updates",
 } as const;
 
 type Key = keyof typeof URI;
@@ -117,6 +126,9 @@ type Raw = {
   currentRunePage: RawRunePage | null;
   invitations: RawInvitation[] | null;
   subset: number[] | null;
+  eog: RawEog | null;
+  ballot: RawBallot | null;
+  mastery: RawMastery | null;
 };
 
 const emptyRaw = (): Raw => ({
@@ -132,6 +144,9 @@ const emptyRaw = (): Raw => ({
   currentRunePage: null,
   invitations: null,
   subset: null,
+  eog: null,
+  ballot: null,
+  mastery: null,
 });
 
 /** Champion ids from a list the client sent (integers, or integer strings), or null if it isn't a list. */
@@ -372,6 +387,11 @@ export class Store extends EventEmitter {
   private summonerNames = new Map<number, string>();
   private summonerLookups = new Set<number>();
   private invitationPoll: NodeJS.Timeout | null = null;
+  private postGamePoll: NodeJS.Timeout | null = null;
+  /** The mode of the last lobby, for the end-of-game screen (League drops the lobby during the game). */
+  private lastQueueId: number | null = null;
+  /** The honor votes League gave me for a game before I used any (see honorsLeft in post-game.ts). */
+  private startVotes: { gameId: number; votes: number } | null = null;
   /** Opaque names the phone uses for rune pages, invitations and friends (see handles.ts). */
   readonly handles = new Handles();
   /** The lobby's or champ select's chat. */
@@ -429,6 +449,7 @@ export class Store extends EventEmitter {
     this.locale = null;
     this.summonerNames.clear();
     this.summonerLookups.clear();
+    this.lastQueueId = null;
     this.handles.clear();
     this.clearPenalty();
     this.chat.attach(http);
@@ -446,6 +467,7 @@ export class Store extends EventEmitter {
     this.clearPenalty();
     if (this.invitationPoll) clearInterval(this.invitationPoll);
     this.invitationPoll = null;
+    this.stopPostGamePoll();
     if (this.snapshotRetry) clearTimeout(this.snapshotRetry);
     this.snapshotRetry = null;
     this.recompute();
@@ -675,9 +697,12 @@ export class Store extends EventEmitter {
     }
 
     if (key === "search" || key === "searchState") this.notePenalty(key, this.raw[key]);
+    if (key === "ballot") this.noteStartVotes(this.raw.ballot);
     if (key === "phase" && this.raw.phase !== null && MATCH_PHASES.has(this.raw.phase)) this.clearPenalty();
     if (key === "lobby") {
-      void this.ensureQueueName(this.raw.lobby?.gameConfig?.queueId);
+      const queueId = this.raw.lobby?.gameConfig?.queueId;
+      if (Number.isInteger(queueId)) this.lastQueueId = queueId as number;
+      void this.ensureQueueName(queueId);
       this.lookUpMembers();
     }
     if (key === "invitations") this.lookUpInvitations();
@@ -792,6 +817,49 @@ export class Store extends EventEmitter {
     }
   }
 
+  /**
+   * On the end-of-game screens, reads the stats, the honor ballot and mastery again every few
+   * seconds until League has them (GET only): they may arrive after the phase does, and an event
+   * for them could be missed. The ballot keeps being read while I can still honor someone.
+   */
+  private checkPostGamePoll(): void {
+    const r = this.raw;
+    const onScreen = this.lcuStatus === "connected" && r.phase !== null && POST_GAME_PHASES.has(r.phase);
+    const gameId = gameIdOf(r.eog);
+    const needed = onScreen && (!gameId || gameIdOf(r.mastery) !== gameId || r.phase === "PreEndOfGame");
+    if (!needed) return this.stopPostGamePoll();
+    if (this.postGamePoll) return;
+    this.postGamePoll = setInterval(() => void this.pollPostGame(), POST_GAME_POLL_MS);
+    this.postGamePoll.unref?.();
+  }
+
+  private noteStartVotes(ballot: RawBallot | null): void {
+    const gameId = gameIdOf(ballot);
+    if (!ballot || !gameId || this.startVotes?.gameId === gameId) return;
+    const given = Array.isArray(ballot.honoredPlayers) ? ballot.honoredPlayers.length : 0;
+    const votes = ballot.votePool?.votes;
+    if (given === 0 && typeof votes === "number" && Number.isInteger(votes) && votes >= 0) this.startVotes = { gameId, votes };
+  }
+
+  private stopPostGamePoll(): void {
+    if (this.postGamePoll) clearInterval(this.postGamePoll);
+    this.postGamePoll = null;
+  }
+
+  private async pollPostGame(): Promise<void> {
+    const http = this.http;
+    if (!http) return;
+    const keys = ["eog", "ballot", "mastery"] as const;
+    const before = keys.map((k) => this.versions.get(k) ?? 0);
+    const values = await Promise.all(keys.map((k) => http.getOrNull(URI[k])));
+    if (http !== this.http) return;
+    // A live event that arrived meanwhile is newer; null (not there yet) keeps what we have.
+    keys.forEach((k, i) => {
+      if (values[i] !== null && (this.versions.get(k) ?? 0) === before[i]) this.setRaw(k, values[i], false);
+    });
+    this.recompute();
+  }
+
   private derive(): PhoneState {
     const r = this.raw ?? emptyRaw();
     const connected = this.lcuStatus === "connected";
@@ -808,6 +876,14 @@ export class Store extends EventEmitter {
       runes: connected ? deriveRunes(r.runePages, r.currentRunePage, this.handles) : null,
       invitations: connected ? deriveInvitations(r.invitations, this.summonerNames, this.queueNames, this.handles) : [],
       game: connected && r.phase !== null && GAME_PHASES.has(r.phase) ? (this.liveGame?.stage ?? null) : null,
+      postGame:
+        connected && r.phase !== null && POST_GAME_PHASES.has(r.phase)
+          ? derivePostGame(r.eog, r.ballot, r.mastery, this.handles, {
+              queueName: this.lastQueueId !== null ? (this.queueNames?.get(this.lastQueueId) ?? null) : null,
+              honorOpen: r.phase === "PreEndOfGame",
+              startVotes: this.startVotes?.gameId === gameIdOf(r.ballot) ? this.startVotes.votes : null,
+            })
+          : null,
       chat: null,
       // derive() also runs from the constructor, before the fields above are set.
       penalty: connected && this.penalty ? this.penaltyView() : null,
@@ -822,7 +898,7 @@ export class Store extends EventEmitter {
   private chatRoom(state: PhoneState): ChatRoom | null {
     const r = this.raw;
     if (state.lcu !== "connected") return null;
-    const room = chatRoomFor(r.phase, r.lobby, r.session);
+    const room = chatRoomFor(r.phase, r.lobby, r.session, r.eog);
     if (!room) return null;
     let members: ChatMember[] = [];
     if (room.kind === "champSelect" && r.session) {
@@ -847,6 +923,9 @@ export class Store extends EventEmitter {
         const name = [m.gameName, m.summonerName].find((n): n is string => typeof n === "string" && n.trim() !== "");
         return [{ ids: [m.puuid, m.summonerId], name: name?.trim() ?? "", championId: 0, isMe: mine.has(m.puuid) || mine.has(m.summonerId) }];
       });
+    } else if (room.kind === "postGame" && r.eog) {
+      // Everyone from the game can write here; names and champions as the scoreboard shows them.
+      members = postGameChatMembers(r.eog);
     }
     return { ...room, members };
   }
@@ -855,6 +934,7 @@ export class Store extends EventEmitter {
     const inGame = this.lcuStatus === "connected" && this.raw.phase !== null && GAME_PHASES.has(this.raw.phase);
     if (inGame) this.liveGame.start();
     else this.liveGame.stop();
+    this.checkPostGamePoll();
     const next = this.derive();
     this.chat.setRoom(this.chatRoom(next));
     next.chat = this.chat.view();

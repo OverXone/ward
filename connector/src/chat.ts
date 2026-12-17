@@ -30,6 +30,9 @@ const POLL_MS = 4000;
 
 /** Phases where the lobby (and its chat) is still there. */
 const LOBBY_PHASES = new Set(["Lobby", "Matchmaking", "ReadyCheck"]);
+/** League's end-of-game screens, which have a chat with everyone from the game. */
+const POST_GAME_PHASES = new Set(["PreEndOfGame", "EndOfGame"]);
+const ROOM_LABELS: Record<ChatRoomKind, string> = { lobby: "lobby", champSelect: "champ select", postGame: "end-of-game" };
 
 const CONVERSATION_ID = /^[A-Za-z0-9@._~-]{1,200}$/;
 /**
@@ -84,10 +87,14 @@ function mucIdOf(details: unknown): string | null {
   return typeof id === "string" && id.trim() ? id.trim() : null;
 }
 
-/** Which chat room goes with this phase: champ select's, the lobby's, or none. Members are filled in by the caller. */
-export function chatRoomFor(phase: string | null, lobby: unknown, session: unknown): Omit<ChatRoom, "members"> | null {
+/**
+ * Which chat room goes with this phase: champ select's, the lobby's, the end-of-game screen's (its
+ * id is on the end-of-game stats), or none. Members are filled in by the caller.
+ */
+export function chatRoomFor(phase: string | null, lobby: unknown, session: unknown, eog: unknown = null): Omit<ChatRoom, "members"> | null {
   if (phase === "ChampSelect") return session ? { kind: "champSelect", mucId: mucIdOf((session as { chatDetails?: unknown }).chatDetails) } : null;
   if (phase && LOBBY_PHASES.has(phase)) return lobby ? { kind: "lobby", mucId: mucIdOf(lobby) } : null;
+  if (phase && POST_GAME_PHASES.has(phase)) return eog ? { kind: "postGame", mucId: mucIdOf(eog) } : null;
   return null;
 }
 
@@ -95,6 +102,7 @@ export function chatRoomFor(phase: string | null, lobby: unknown, session: unkno
 const ROOM_TYPES: Record<ChatRoomKind, readonly string[]> = {
   lobby: ["customGame", "premade", "lobby"],
   champSelect: ["championSelect"],
+  postGame: ["postGame"],
 };
 
 const localPart = (id: string) => id.split("@")[0]!.toLowerCase();
@@ -166,7 +174,7 @@ export function deriveMessages(
       kind,
       from: name,
       isMe,
-      championId: room.kind === "champSelect" && member && member.championId > 0 ? member.championId : 0,
+      championId: room.kind !== "lobby" && member && member.championId > 0 ? member.championId : 0,
       text,
       time: Number.isFinite(time) ? time : 0,
     });
@@ -180,7 +188,8 @@ export async function currentConversation(http: LcuHttp): Promise<{ id: string; 
   const lobby = phase && LOBBY_PHASES.has(phase) ? await http.getOrNull("/lol-lobby/v2/lobby") : null;
   const session = phase === "ChampSelect" ? await http.getOrNull<{ isSpectating?: unknown }>("/lol-champ-select/v1/session") : null;
   if (session?.isSpectating === true) return null;
-  const room = chatRoomFor(phase, lobby, session);
+  const eog = phase && POST_GAME_PHASES.has(phase) ? await http.getOrNull("/lol-end-of-game/v1/eog-stats-block") : null;
+  const room = chatRoomFor(phase, lobby, session, eog);
   if (!room) return null;
   const found = findConversation(await http.getOrNull(CHAT_CONVERSATIONS), room);
   return found ? { id: found.id, kind: room.kind } : null;
@@ -329,7 +338,7 @@ export class Chat {
         return;
       }
       this.conversationId = found.id;
-      log.info(`Chat: following the ${room.kind === "lobby" ? "lobby" : "champ select"} chat (found by ${found.by})`);
+      log.info(`Chat: following the ${ROOM_LABELS[room.kind]} chat (found by ${found.by})`);
       this.onChange();
     }
 

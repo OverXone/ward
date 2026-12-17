@@ -137,6 +137,7 @@ export type ActionName =
   | "lobby/mode"
   | "lobby/roles"
   | "lobby/play-again"
+  | "honor/player"
   | "chat/send"
   | "settings/auto-accept"
   | "settings/auto-lock"
@@ -211,13 +212,14 @@ function runQueued<T>(job: () => Promise<T>): Promise<T> {
   });
 }
 
-export type ImageKind = "champion" | "spell" | "skin" | "style" | "perk";
+export type ImageKind = "champion" | "spell" | "skin" | "style" | "perk" | "item";
 const IMAGE_PATHS: Record<ImageKind, (id: number) => string> = {
   champion: (id) => `/api/champions/${id}/icon`,
   spell: (id) => `/api/spells/${id}/image`,
   skin: (id) => `/api/skins/${id}/image`,
   style: (id) => `/api/styles/${id}/image`,
   perk: (id) => `/api/perks/${id}/image`,
+  item: (id) => `/api/items/${id}/image`,
 };
 
 export function iconUrl(id: number, kind: ImageKind = "champion"): Promise<string | null> {

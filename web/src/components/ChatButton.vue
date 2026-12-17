@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { displayName, t } from "../i18n";
+import { chatTitle, displayName, t } from "../i18n";
 import { app, unreadChat } from "../store";
 import ChatSheet from "./ChatSheet.vue";
 
@@ -36,7 +36,7 @@ const label = computed(() => (unread.value ? t("chatUnread", { n: unread.value }
         />
       </svg>
       <span v-if="!compact" class="text">
-        <span class="name">{{ chat.kind === "champSelect" ? t("teamChat") : t("lobbyChat") }}</span>
+        <span class="name">{{ chatTitle(chat.kind) }}</span>
         <span class="preview">
           <template v-if="last">{{ displayName(last.from) }}: {{ last.text }}</template>
           <template v-else>{{ t("noMessagesYet") }}</template>

@@ -244,8 +244,8 @@ export interface FriendOption {
   canInvite: boolean;
 }
 
-/** Which group chat: my lobby's (also while queued) or my team's in champ select. */
-export type ChatRoomKind = "lobby" | "champSelect";
+/** Which group chat: my lobby's (also while queued), my team's in champ select, or the end-of-game screen's. */
+export type ChatRoomKind = "lobby" | "champSelect" | "postGame";
 
 export interface ChatMessage {
   /** Grows with every new message the connector sees, so a higher id is newer. */
@@ -272,6 +272,61 @@ export interface ChatView {
   messages: ChatMessage[];
 }
 
+/** One player on League's end-of-game scoreboard. */
+export interface PostGamePlayer {
+  /** Riot ID game name (bots: their name), or "Player N" when League doesn't say. */
+  name: string;
+  championId: number;
+  isMe: boolean;
+  isBot: boolean;
+  /** Left the game or went AFK. */
+  left: boolean;
+  /** Champion level at the end. */
+  level: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  /** Minions plus monsters. */
+  cs: number;
+  gold: number;
+  /** Damage dealt to champions. */
+  damage: number;
+  visionScore: number;
+  /** Item ids: six slots, then the trinket (0 = empty slot). */
+  items: number[];
+  spells: [number, number];
+  /** Role this game: "top" | "jungle" | "middle" | "bottom" | "utility" | "". */
+  position: string;
+  /** Mastery grade League gave this player (S+, A-, ...), when it says; null otherwise. */
+  grade: string | null;
+  /** Opaque handle to honor this player with; null when League doesn't let me honor them. */
+  honor: string | null;
+  /** I honored this player this game. */
+  honored: boolean;
+}
+
+export interface PostGameTeam {
+  isMine: boolean;
+  won: boolean;
+  kills: number;
+  gold: number;
+  players: PostGamePlayer[];
+}
+
+/** League's end-of-game screen (PreEndOfGame, EndOfGame): result, scoreboard, honor and mastery. */
+export interface PostGameView {
+  result: "victory" | "defeat" | "remake";
+  queueName: string | null;
+  /** Seconds. */
+  gameLength: number;
+  /** My team first. */
+  teams: PostGameTeam[];
+  /** Honors I can still give this game (0 when voting is over or League offers none). */
+  honorsLeft: number;
+  /** What my champion got from this game, when League says. */
+  mastery: { championId: number; grade: string | null; points: number; level: number; leveledUp: boolean } | null;
+}
+
 export interface PhoneState {
   lcu: LcuStatus;
   phase: GameflowPhase | null;
@@ -286,6 +341,8 @@ export interface PhoneState {
    * Null in every other phase. League's own phase can't tell these apart; the game's live data can.
    */
   game: "loading" | "playing" | null;
+  /** League's end-of-game screen (null in every other phase, and until League has the stats). */
+  postGame: PostGameView | null;
   /** The chat of the lobby or champ select I'm in (null when there's none). */
   chat: ChatView | null;
   /** A queue delay still running (null when none is known). */
