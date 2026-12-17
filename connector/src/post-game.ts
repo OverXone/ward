@@ -116,9 +116,9 @@ export function honorablePlayers(ballot: RawBallot | null): RawBallotPlayer[] {
 }
 
 /**
- * Honors I have left. League's ballot (live client, 2026-12-17) had votes: 4 and no honors given
- * yet; whether `votes` then counts down as I vote isn't known. `startVotes` is the count League
- * showed before I gave any this game, so the answer is right either way.
+ * Honors I have left. On the live client (2026-12-17) `votes` stayed at 4 while I gave three honors,
+ * so it is the game's total and the honors given are counted from `honoredPlayers`. `startVotes`, the
+ * count League showed before I gave any this game, guards against a client that does count down.
  */
 export function honorsLeft(ballot: RawBallot | null, startVotes: number | null = null): number {
   if (!ballot) return 0;

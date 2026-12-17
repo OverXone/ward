@@ -14,7 +14,7 @@ import { HANDLE_RE, type HandleKind, type Handles } from "./handles";
 import { lcuErrorMessage, type HttpMethod, type LcuHttp } from "./lcu/http";
 import type { RuneRecommendation } from "./loadout";
 import { listQueues } from "./queues";
-import { honorablePlayers, samePuuid, type RawBallot } from "./post-game";
+import { honorablePlayers, honorsLeft, samePuuid, type RawBallot } from "./post-game";
 import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
 import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
 import { PAGE_PERKS, pageProblem, RUNE_PAGE_NAME_MAX, type RunePageDraft, type RuneTree } from "./shared/runes";
@@ -305,14 +305,15 @@ function swapAction(verb: SwapVerb): ActionDef {
 // ---------- honor ----------
 
 const HONOR_BALLOT = "/lol-honor-v2/v1/ballot";
-/** The honor League's own vote gives (see sendHonor). */
+/** The honor League's own vote records: the live ballot listed honorType "HEART" (2026-12-17). */
 export const HONOR_TYPE = "HEART";
 
 /**
  * The client lists two ways to honor (API list, 2026-12-17): POST /lol-honor-v2/v1/honor-player
  * { summonerId, puuid, honorType, gameId }, and POST /lol-honor/v1/honor { recipientPuuid, honorType },
- * whose shape is the one the ballot lists honors in. Neither was tried from Ward yet, so the first is
- * tried, then the second, and the honor only counts once the ballot lists it.
+ * whose shape is the one the ballot lists honors in. Which one League's own window uses isn't known, so
+ * the first is tried, then the second, and the honor only counts once the ballot lists it (it does
+ * within a few seconds of a vote on the PC, live 2026-12-17).
  */
 async function sendHonor(http: LcuHttp, ballot: RawBallot, target: { puuid?: unknown; summonerId?: unknown }): Promise<void> {
   const puuid = target.puuid as string;
@@ -574,9 +575,7 @@ const ACTIONS = {
       // League's honor vote is open only on its first end-of-game screen.
       if ((await getPhase(http)) !== "PreEndOfGame") throw new ActionError(409, "honorClosed");
       const ballot = await http.getOrNull<RawBallot>(HONOR_BALLOT);
-      // Only "no votes at all" is refused here: League itself refuses a vote I don't have.
-      const votes = ballot?.votePool?.votes;
-      if (typeof votes !== "number" || votes <= 0) throw new ActionError(409, "noHonorsLeft");
+      if (honorsLeft(ballot) <= 0) throw new ActionError(409, "noHonorsLeft");
       const target = honorablePlayers(ballot).find((p) => samePuuid(p.puuid, puuid));
       if (!target) throw new ActionError(409, "cantHonorPlayer");
       await sendHonor(http, ballot!, target);

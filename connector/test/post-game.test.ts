@@ -232,11 +232,15 @@ describe("honor action", () => {
     await expectError(run({ player: target }, closed.http, handles), 409, /over/);
     const noVotes = honorLcu("PreEndOfGame", {}, ballot({ votePool: { votes: 0 } }));
     await expectError(run({ player: target }, noVotes.http, handles), 409, /all your honors/);
+    // League keeps showing votes: 4 while I vote (live 2026-12-17), so four given means none left.
+    const four = [1, 2, 3, 4].map((n) => ({ recipientPuuid: `puuid-${n}`, honorType: "HEART" }));
+    const usedUp = honorLcu("PreEndOfGame", {}, ballot({ honoredPlayers: four, votePool: { votes: 4 } }));
+    await expectError(run({ player: target }, usedUp.http, handles), 409, /all your honors/);
     const already = honorLcu("PreEndOfGame", {}, ballot({ honoredPlayers: [{ recipientPuuid: "puuid-0" }] }));
     await expectError(run({ player: target }, already.http, handles), 409, /doesn't let you honor/);
     await expectError(run({ player: "AAAAAAAAAAAA" }, already.http, handles), 409, /end-of-game screen anymore/);
     await expectError(run({ player: target, honorType: "COOL" }, already.http, handles), 400, /unexpected field/);
-    for (const l of [closed, noVotes, already]) expect(l.writes()).toHaveLength(0);
+    for (const l of [closed, noVotes, usedUp, already]) expect(l.writes()).toHaveLength(0);
   });
 });
 
