@@ -371,6 +371,8 @@ export const es: Dict = {
   gold: "Oro",
   damage: "Daño a campeones",
   damageShort: "Daño",
+  damageOf: (p) => `${p.n} de daño a campeones`,
+  teamShare: (p) => `${p.n}% del equipo`,
   vision: "Puntuación de visión",
   championLevel: (p) => `Nivel ${p.n}`,
   masteryGained: (p) => `+${p.points} de maestría`,

@@ -353,6 +353,8 @@ export const en = {
   gold: "Gold",
   damage: "Damage to champions",
   damageShort: "Damage",
+  damageOf: (p: { n: string }) => `${p.n} damage to champions`,
+  teamShare: (p: { n: number }) => `${p.n}% of team`,
   vision: "Vision score",
   championLevel: (p: { n: number }) => `Level ${p.n}`,
   masteryGained: (p: { points: string }) => `+${p.points} mastery`,

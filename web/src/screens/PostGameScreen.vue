@@ -18,7 +18,14 @@ const duration = computed(() => {
   const s = props.post.gameLength;
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 });
+// Damage to champions, like League's scoreboard: every bar against the game's highest, which is gold.
 const maxDamage = computed(() => Math.max(1, ...players.value.map((p) => p.damage)));
+const isTopDamage = (p: PostGamePlayer) => p.damage > 0 && p.damage === maxDamage.value;
+const damageWidth = (p: PostGamePlayer) => `${Math.max(p.damage > 0 ? 2 : 0, (p.damage / maxDamage.value) * 100)}%`;
+const damageShare = (team: PostGameTeam, p: PostGamePlayer) => {
+  const total = team.players.reduce((a, q) => a + q.damage, 0);
+  return total > 0 ? Math.round((p.damage / total) * 100) : 0;
+};
 
 const number = (n: number) => new Intl.NumberFormat(lang()).format(n);
 const compact = (n: number) => new Intl.NumberFormat(lang(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
@@ -79,17 +86,17 @@ async function playAgain() {
         <AssetImage v-for="(id, i) in me.items" :key="i" class="item" :class="{ trinket: i === 6 }" kind="item" :id="id" :width="34" />
       </div>
       <dl class="stats">
-        <div>
-          <dt>{{ t("gold") }}</dt>
-          <dd class="mono">{{ compact(me.gold) }}</dd>
-        </div>
-        <div>
+        <div class="stat-dmg" :class="{ top: isTopDamage(me) }">
           <dt>{{ t("damageShort") }}</dt>
-          <dd class="mono">{{ compact(me.damage) }}</dd>
+          <dd class="mono">{{ number(me.damage) }}</dd>
         </div>
         <div>
           <dt>{{ t("vision") }}</dt>
           <dd class="mono">{{ me.visionScore }}</dd>
+        </div>
+        <div>
+          <dt>{{ t("gold") }}</dt>
+          <dd class="mono">{{ compact(me.gold) }}</dd>
         </div>
       </dl>
       <p v-if="post.mastery" class="mastery">
@@ -110,7 +117,12 @@ async function playAgain() {
           <span class="team-kills mono">{{ t("teamKills", { n: team.kills }) }} · {{ compact(team.gold) }}</span>
         </h2>
         <ul class="rows">
-          <li v-for="(p, pi) in team.players" :key="pi" class="row" :class="{ me: p.isMe, left: p.left, open: open === rowKey(ti, pi) }">
+          <li
+            v-for="(p, pi) in team.players"
+            :key="pi"
+            class="row"
+            :class="{ me: p.isMe, left: p.left, top: isTopDamage(p), open: open === rowKey(ti, pi) }"
+          >
             <button
               type="button"
               class="row-btn"
@@ -133,9 +145,12 @@ async function playAgain() {
                   <span class="items">
                     <AssetImage v-for="(id, i) in p.items" :key="i" class="item" :class="{ trinket: i === 6 }" kind="item" :id="id" :width="20" />
                   </span>
-                  <span class="row-extra mono">{{ p.cs }} · {{ compact(p.gold) }}</span>
+                  <span class="row-extra mono">{{ p.cs }}<span class="unit"> CS</span></span>
                 </span>
-                <span class="dmg" aria-hidden="true"><span :style="{ width: (p.damage / maxDamage) * 100 + '%' }"></span></span>
+                <span class="dmg" :aria-label="t('damageOf', { n: number(p.damage) })">
+                  <span class="dmg-bar"><span :style="{ width: damageWidth(p) }"></span></span>
+                  <span class="dmg-num mono">{{ number(p.damage) }}</span>
+                </span>
               </span>
             </button>
             <div v-if="open === rowKey(ti, pi)" class="details">
@@ -143,7 +158,7 @@ async function playAgain() {
               <dl>
                 <div>
                   <dt>{{ t("damage") }}</dt>
-                  <dd class="mono">{{ number(p.damage) }}</dd>
+                  <dd class="mono">{{ number(p.damage) }} <span class="share">({{ t("teamShare", { n: damageShare(team, p) }) }})</span></dd>
                 </div>
                 <div>
                   <dt>{{ t("gold") }}</dt>
@@ -463,22 +478,58 @@ async function playAgain() {
   color: var(--muted);
   font-size: 13px;
 }
+.row-extra .unit {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+/* damage to champions: a bar against the game's highest, and the number */
 .dmg {
-  display: block;
-  height: 3px;
-  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dmg-bar {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
   background: var(--surface-2);
   overflow: hidden;
 }
-.dmg span {
+.dmg-bar span {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--enemy);
-  opacity: 0.75;
+  opacity: 0.8;
 }
-.team.mine .dmg span {
+.team.mine .dmg-bar span {
   background: var(--ally);
+}
+.dmg-num {
+  flex: none;
+  min-width: 50px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+}
+.row.top .dmg-bar span {
+  background: linear-gradient(90deg, #b8862b, var(--gold) 60%, #f3d68b);
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(214, 180, 106, 0.45);
+}
+.row.top .dmg-num {
+  color: var(--gold);
+}
+.stat-dmg.top {
+  background: rgba(214, 180, 106, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(214, 180, 106, 0.4);
+}
+.stat-dmg.top dd {
+  color: var(--gold);
+}
+.share {
+  color: var(--muted);
+  font-weight: 500;
 }
 .details {
   padding: 2px 12px 12px 60px;

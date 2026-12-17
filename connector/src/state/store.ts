@@ -392,6 +392,11 @@ export class Store extends EventEmitter {
   private lastQueueId: number | null = null;
   /** The honor votes League gave me for a game before I used any (see honorsLeft in post-game.ts). */
   private startVotes: { gameId: number; votes: number } | null = null;
+  /**
+   * The end-of-game stats League still served when the last game started. League keeps serving a
+   * game's stats until the next game's arrive (live client, 2026-12-17), so they're never shown again.
+   */
+  private staleEogGameId: number | null = null;
   /** Opaque names the phone uses for rune pages, invitations and friends (see handles.ts). */
   readonly handles = new Handles();
   /** The lobby's or champ select's chat. */
@@ -698,6 +703,7 @@ export class Store extends EventEmitter {
 
     if (key === "search" || key === "searchState") this.notePenalty(key, this.raw[key]);
     if (key === "ballot") this.noteStartVotes(this.raw.ballot);
+    if (key === "phase" && this.raw.phase !== null && GAME_PHASES.has(this.raw.phase)) this.staleEogGameId = gameIdOf(this.raw.eog) ?? this.staleEogGameId;
     if (key === "phase" && this.raw.phase !== null && MATCH_PHASES.has(this.raw.phase)) this.clearPenalty();
     if (key === "lobby") {
       const queueId = this.raw.lobby?.gameConfig?.queueId;
@@ -822,10 +828,16 @@ export class Store extends EventEmitter {
    * seconds until League has them (GET only): they may arrive after the phase does, and an event
    * for them could be missed. The ballot keeps being read while I can still honor someone.
    */
+  /** League's end-of-game stats, unless they're the last game's (see staleEogGameId). */
+  private currentEog(): RawEog | null {
+    const id = gameIdOf(this.raw.eog);
+    return id !== null && id === this.staleEogGameId ? null : this.raw.eog;
+  }
+
   private checkPostGamePoll(): void {
     const r = this.raw;
     const onScreen = this.lcuStatus === "connected" && r.phase !== null && POST_GAME_PHASES.has(r.phase);
-    const gameId = gameIdOf(r.eog);
+    const gameId = gameIdOf(this.currentEog());
     const needed = onScreen && (!gameId || gameIdOf(r.mastery) !== gameId || r.phase === "PreEndOfGame");
     if (!needed) return this.stopPostGamePoll();
     if (this.postGamePoll) return;
@@ -878,7 +890,7 @@ export class Store extends EventEmitter {
       game: connected && r.phase !== null && GAME_PHASES.has(r.phase) ? (this.liveGame?.stage ?? null) : null,
       postGame:
         connected && r.phase !== null && POST_GAME_PHASES.has(r.phase)
-          ? derivePostGame(r.eog, r.ballot, r.mastery, this.handles, {
+          ? derivePostGame(this.currentEog(), r.ballot, r.mastery, this.handles, {
               queueName: this.lastQueueId !== null ? (this.queueNames?.get(this.lastQueueId) ?? null) : null,
               honorOpen: r.phase === "PreEndOfGame",
               startVotes: this.startVotes?.gameId === gameIdOf(r.ballot) ? this.startVotes.votes : null,
@@ -898,7 +910,8 @@ export class Store extends EventEmitter {
   private chatRoom(state: PhoneState): ChatRoom | null {
     const r = this.raw;
     if (state.lcu !== "connected") return null;
-    const room = chatRoomFor(r.phase, r.lobby, r.session, r.eog);
+    const eog = this.currentEog();
+    const room = chatRoomFor(r.phase, r.lobby, r.session, eog);
     if (!room) return null;
     let members: ChatMember[] = [];
     if (room.kind === "champSelect" && r.session) {
@@ -923,9 +936,9 @@ export class Store extends EventEmitter {
         const name = [m.gameName, m.summonerName].find((n): n is string => typeof n === "string" && n.trim() !== "");
         return [{ ids: [m.puuid, m.summonerId], name: name?.trim() ?? "", championId: 0, isMe: mine.has(m.puuid) || mine.has(m.summonerId) }];
       });
-    } else if (room.kind === "postGame" && r.eog) {
+    } else if (room.kind === "postGame" && eog) {
       // Everyone from the game can write here; names and champions as the scoreboard shows them.
-      members = postGameChatMembers(r.eog);
+      members = postGameChatMembers(eog);
     }
     return { ...room, members };
   }

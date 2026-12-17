@@ -258,4 +258,21 @@ describe("store end-of-game state", () => {
     expect(store.state.postGame).toBeNull();
     store.detach();
   });
+
+  it("never shows the last game's stats when the next game ends (League keeps serving them)", async () => {
+    const answers: Record<string, unknown> = { [URI.phase]: "Lobby", [URI.eog]: eog() };
+    const http = { getOrNull: async (path: string) => answers[path] ?? null } as unknown as LcuHttp;
+    const store = new Store();
+    store.setLcuStatus("connected");
+    store.attach(http);
+    await tick();
+    store.handleEvent({ uri: URI.phase, eventType: "Update", data: "InProgress" });
+    // The next game ends before its stats arrive: the old ones are still there, but not shown.
+    store.handleEvent({ uri: URI.phase, eventType: "Update", data: "PreEndOfGame" });
+    expect(store.state.postGame).toBeNull();
+    expect(store.state.chat).toBeNull();
+    store.handleEvent({ uri: URI.eog, eventType: "Update", data: eog({ gameId: GAME + 1 }) });
+    expect(store.state.postGame?.teams).toHaveLength(2);
+    store.detach();
+  });
 });
