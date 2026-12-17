@@ -140,9 +140,23 @@ async function main() {
   check((await act("runes/delete", { page: pageNamed("Precision")!.handle })).status === 409, "presets can't be deleted");
 
   // --- friends & invitations ---
-  const friends = await get<{ handle: string; name: string; canInvite: boolean }[]>("/api/friends");
-  check(friends.map((f) => f.name).join() === "DuoPartner,MidOrFeed,RankedGrinder", "only online League friends listed");
+  type Friend = { handle: string; name: string; status: string; canInvite: boolean };
+  const friends = await get<Friend[]>("/api/friends");
+  const row = (f: Friend) => `${f.name}:${f.status}:${f.canInvite ? "invite" : "greyed"}`;
+  check(
+    friends.map(row).join() ===
+      "DuoPartner:online:invite,PartyHost:hosting:invite,MidOrFeed:away:invite,RankedGrinder:inGame:greyed,ClientOnly:notInLeague:greyed,OnTheBus:mobile:greyed",
+    "online League friends listed, the ones League won't invite greyed with a reason",
+  );
   check(!JSON.stringify(friends).includes("2001"), "friend ids never reach the phone");
+  const friendNamed = (list: Friend[], name: string) => list.find((f) => f.name === name)!;
+  check((await act("lobby/invite", { friend: friendNamed(friends, "RankedGrinder").handle })).status === 409, "invite to an in-game friend refused");
+  check((await act("lobby/invite", { friend: friendNamed(friends, "ClientOnly").handle })).status === 409, "invite to a friend without League open refused");
+  check((await act("lobby/invite", { friend: friendNamed(friends, "PartyHost").handle })).status === 204, "invite a friend who will decline");
+  check(friendNamed(await get<Friend[]>("/api/friends"), "PartyHost").status === "invited", "shown as invited while pending");
+  await new Promise((r) => setTimeout(r, 2500));
+  const declined = friendNamed(await get<Friend[]>("/api/friends"), "PartyHost");
+  check(declined.status === "declined" && declined.canInvite, "a declined invite shows as declined, and can be sent again");
   check((await act("lobby/invite", { friend: friends[0]!.handle })).status === 204, "invite a friend");
   await waitFor("friend joined", () => state?.lobby?.memberCount === 2, 10_000);
   check(true, "invited friend joined the lobby");

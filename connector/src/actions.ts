@@ -9,7 +9,7 @@
  */
 
 import { cleanText, conversationPath, currentConversation, MAX_CHAT_TEXT } from "./chat";
-import { friendKey, readFriends } from "./friends";
+import { friendKey, readFriends, SENT_INVITES, sentInviteStates, type RawSentInvite } from "./friends";
 import { HANDLE_RE, type HandleKind, type Handles } from "./handles";
 import { lcuErrorMessage, type HttpMethod, type LcuHttp } from "./lcu/http";
 import type { RuneRecommendation } from "./loadout";
@@ -203,6 +203,27 @@ async function assertAllowed(http: LcuHttp, ctx: ActionContext, action: LcuActio
   if (!allowed.has(championId)) {
     throw new ActionError(400, action.type === "ban" ? "cantBan" : "notPickable");
   }
+}
+
+/** League's state for my invitation to this friend (by puuid or summoner id), or null if none. */
+async function inviteState(http: LcuHttp, ids: unknown[]): Promise<string | null> {
+  const states = sentInviteStates(await http.getOrNull<RawSentInvite[]>(SENT_INVITES));
+  return ids.map((id) => states.get(id)).find((s) => s !== undefined) ?? null;
+}
+
+/**
+ * The state League gives a just-sent invitation, polled briefly while it's Requested, not listed
+ * yet, or still showing the refusal from an earlier invite (League reuses one entry per invitee).
+ * Null if it doesn't settle in time; the friends list keeps showing it after that.
+ */
+export async function inviteOutcome(http: LcuHttp, ids: unknown[], before: string | null, tries = 5, delayMs = 200): Promise<string | null> {
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, delayMs));
+    const state = await inviteState(http, ids);
+    const stale = state === before && (state === "Declined" || state === "Error");
+    if (state && state !== "Requested" && !stale) return state;
+  }
+  return null;
 }
 
 /** Polls the session briefly until the action is completed (or gone, e.g. phase moved on). */
@@ -732,8 +753,14 @@ const ACTIONS = {
       const invite: Record<string, unknown> = {};
       if (Number.isInteger(raw.summonerId) && (raw.summonerId as number) > 0) invite.toSummonerId = raw.summonerId;
       if (typeof raw.puuid === "string" && raw.puuid) invite.toPuuid = raw.puuid;
-      const status = await call(http, "POST", "/lol-lobby/v2/lobby/invitations", [invite]);
+      const ids = [raw.puuid, raw.summonerId];
+      const before = await inviteState(http, ids);
+      const status = await call(http, "POST", SENT_INVITES, [invite]);
       if (status === 404) throw new ActionError(502, "inviteUnsupported");
+      // League answers 200 even when the invite can't go through, then marks it Error or Declined.
+      const outcome = await inviteOutcome(http, ids, before);
+      if (outcome === "Error") throw new ActionError(502, "inviteFailed", { name: friend.name });
+      if (outcome === "Declined") throw new ActionError(409, "inviteDeclined", { name: friend.name });
     },
   },
   "lobby/leave": {
