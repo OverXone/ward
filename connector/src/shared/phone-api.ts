@@ -33,10 +33,23 @@ export type Role = "TOP" | "JUNGLE" | "MIDDLE" | "BOTTOM" | "UTILITY" | "FILL" |
 /** The roles a player can choose, in League's order. */
 export const PICKABLE_ROLES: readonly Exclude<Role, "UNSELECTED">[] = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", "FILL"];
 
+/** Someone in my lobby. `handle` is an opaque per-run name for them ("" for bots, which can't be picked). */
+export interface LobbyMemberView {
+  handle: string;
+  /** "You" for me, their Riot ID game name, or "Teammate" while it isn't known. */
+  name: string;
+  isMe: boolean;
+  isLeader: boolean;
+}
+
 export interface LobbyView {
   queueId: number | null;
   queueName: string | null;
   isLeader: boolean;
+  /** League lets me remove players from this lobby (the party leader). */
+  canKick: boolean;
+  /** Everyone in the lobby, me included, in League's order. */
+  members: LobbyMemberView[];
   canStartActivity: boolean;
   memberCount: number;
   /** League lets me invite friends to this lobby. */

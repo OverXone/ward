@@ -5,6 +5,7 @@ import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
 import ChatButton from "../components/ChatButton.vue";
 import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
+import PartySheet from "../components/PartySheet.vue";
 import PrepickSheet from "../components/PrepickSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
 import RunesButton from "../components/RunesButton.vue";
@@ -16,6 +17,7 @@ const busy = ref(false);
 const inviting = ref(false);
 const choosingMode = ref(false);
 const prepicking = ref(false);
+const showingParty = ref(false);
 
 const rolesMissing = computed(() => {
   const l = props.lobby;
@@ -58,7 +60,10 @@ async function startQueue() {
         <span class="change">{{ t("changeModeShort") }}</span>
       </button>
       <h1 v-else class="title">{{ lobby?.queueName ?? t("lobby") }}</h1>
-      <p class="sub" v-if="lobby">{{ t("playersInParty", { n: lobby.memberCount }) }}</p>
+      <button v-if="lobby" class="party" @click="showingParty = true">
+        <span class="sub">{{ t("playersInParty", { n: lobby.memberCount }) }}</span>
+        <span class="change">{{ t("partyShort") }}</span>
+      </button>
       <p class="penalty mono" v-if="penalty" role="status">{{ penalty }}</p>
     </div>
     <RolePicker v-if="lobby?.showRoles" :roles="lobby.roles" />
@@ -77,6 +82,7 @@ async function startQueue() {
     </div>
     <FriendsSheet v-if="inviting" @close="inviting = false" />
     <PrepickSheet v-if="prepicking" :my-role="lobby?.roles[0] ?? null" @close="prepicking = false" />
+    <PartySheet v-if="showingParty && lobby" :lobby="lobby" @close="showingParty = false" />
     <ModeSheet v-if="choosingMode" :current-id="lobby?.queueId ?? null" :party-size="lobby?.memberCount ?? 1" @close="choosingMode = false" />
   </main>
 </template>
@@ -103,6 +109,16 @@ async function startQueue() {
 }
 .mode .title {
   overflow-wrap: anywhere;
+}
+.party {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
 }
 .change {
   font-size: 13px;

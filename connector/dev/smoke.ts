@@ -156,6 +156,20 @@ async function main() {
   check((await act("invitations/accept", { invitation: state!.invitations[0]!.handle })).status === 204, "accept invitation");
   await waitFor("joined friend's lobby", () => state?.lobby?.queueName === "Ranked Flex" && !state.lobby.isLeader);
   check(true, "joined the friend's lobby");
+
+  // --- lobby controls when someone else leads ---
+  await waitFor("host named", () => state?.lobby?.members.some((m) => !m.isMe && m.isLeader && m.name === "DuoPartner"));
+  check(state!.lobby!.members.every((m) => Object.keys(m).sort().join() === "handle,isLeader,isMe,name"), "lobby members carry only a handle, a name and who leads");
+  const lobbyHost = state!.lobby!.members.find((m) => !m.isMe)!;
+  const meHandle = state!.lobby!.members.find((m) => m.isMe)!.handle;
+  check(!state!.lobby!.canKick, "can't kick when someone else leads");
+  check((await act("lobby/kick", { member: lobbyHost.handle })).status === 409, "kick refused when not leader");
+  check((await act("lobby/promote", { member: lobbyHost.handle })).status === 409, "promote refused when not leader");
+  check((await act("lobby/kick", { member: "bad handle!" })).status === 400, "kick needs a handle");
+  check((await act("lobby/leave")).status === 204, "leave the lobby");
+  await waitFor("left the lobby", () => state?.phase === "None" && !state.lobby);
+  check((await act("lobby/leave")).status === 409, "can't leave with no lobby");
+  check((await act("lobby/promote", { member: meHandle })).status === 409, "promote with no lobby refused");
   mockKey("l");
   await waitFor("own lobby again", () => state?.lobby?.queueName === "Ranked Solo/Duo" && state.lobby.isLeader);
 
@@ -330,6 +344,27 @@ async function main() {
   check((await act("lobby/mode", { queueId: 450 })).status === 204, "open an ARAM lobby with no lobby open");
   await waitFor("ARAM lobby opened", () => state?.phase === "Lobby" && state.lobby?.queueName === "ARAM" && state.lobby.isLeader);
   check(true, "lobby opened from the phone");
+
+  // --- lobby controls as the leader ---
+  const friendsNow = await get<{ handle: string; name: string }[]>("/api/friends");
+  check((await act("lobby/invite", { friend: friendsNow.find((f) => f.name === "DuoPartner")!.handle })).status === 204, "invite DuoPartner again");
+  await waitFor("DuoPartner in the party", () => state?.lobby?.members.some((m) => m.name === "DuoPartner"), 10_000);
+  const me = () => state!.lobby!.members.find((m) => m.isMe)!;
+  const duo = () => state!.lobby!.members.find((m) => m.name === "DuoPartner");
+  check(state!.lobby!.canKick && me().isLeader && !duo()!.isLeader, "leader can kick, shown as leader");
+  check((await act("lobby/kick", { member: me().handle })).status === 400, "can't kick myself");
+  check((await act("lobby/promote", { member: me().handle })).status === 400, "can't promote myself");
+  const duoHandle = duo()!.handle;
+  check((await act("lobby/promote", { member: duoHandle })).status === 204, "hand the lead to DuoPartner");
+  await waitFor("DuoPartner leads", () => duo()?.isLeader && !state!.lobby!.isLeader && !state!.lobby!.canKick);
+  check((await act("lobby/kick", { member: duoHandle })).status === 409, "can't kick after handing over the lead");
+  mockKey("l");
+  await waitFor("own lobby", () => state?.lobby?.isLeader && state.lobby.members.length === 1);
+  check((await act("lobby/invite", { friend: friendsNow.find((f) => f.name === "DuoPartner")!.handle })).status === 204, "invite DuoPartner once more");
+  await waitFor("DuoPartner back", () => !!duo(), 10_000);
+  check((await act("lobby/kick", { member: duo()!.handle })).status === 204, "kick DuoPartner");
+  await waitFor("DuoPartner gone", () => state?.lobby?.members.length === 1 && !duo());
+  check((await act("lobby/kick", { member: duoHandle })).status === 409, "kick someone no longer here refused");
 
   // --- the phone stays paired when Ward restarts ---
   ws.close();

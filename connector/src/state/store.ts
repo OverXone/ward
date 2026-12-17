@@ -12,7 +12,7 @@ import { log } from "../log";
 import type { LcuEvent } from "../lcu/socket";
 import { Handles } from "../handles";
 import { Chat, CHAT_CONVERSATIONS, chatRoomFor, type ChatMember, type ChatRoom } from "../chat";
-import type { AutoLockView, InvitationView, LcuStatus, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role, RunesView } from "../shared/phone-api";
+import type { AutoLockView, InvitationView, LcuStatus, LobbyMemberView, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role, RunesView } from "../shared/phone-api";
 import { emptyPrepicks } from "../prepicks";
 import { readPlayableChampions } from "../ownership";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
@@ -46,7 +46,10 @@ export interface RawLobby {
   canStartActivity?: boolean;
   localMember?: {
     isLeader?: boolean;
+    summonerId?: unknown;
+    puuid?: unknown;
     allowedInviteOthers?: boolean;
+    allowedKickOthers?: boolean;
     allowedChangeActivity?: boolean;
     firstPositionPreference?: unknown;
     secondPositionPreference?: unknown;
@@ -153,13 +156,61 @@ function describeAnswer(value: unknown): string {
   return `a ${typeof value} (${String(value).slice(0, 40)})`;
 }
 
-export function deriveLobby(lobby: RawLobby | null, queueName: string | null): LobbyView | null {
+/** A lobby member as League sends it (LolLobbyLobbyParticipantDto); the name is often missing. */
+export interface RawLobbyMember {
+  summonerId?: unknown;
+  puuid?: unknown;
+  isLeader?: unknown;
+  isBot?: unknown;
+  gameName?: unknown;
+  summonerName?: unknown;
+}
+
+/** The lobby's members, read from League's raw list. Who's who is matched by summoner id or puuid. */
+export function lobbyMembers(lobby: RawLobby | null): RawLobbyMember[] {
+  const list = Array.isArray(lobby?.members) ? lobby.members : [];
+  return list.filter((m): m is RawLobbyMember => !!m && typeof m === "object");
+}
+
+export function isMyMember(lobby: RawLobby, m: RawLobbyMember): boolean {
+  const me = lobby.localMember;
+  return (isId(m.summonerId) && m.summonerId === me?.summonerId) || (typeof m.puuid === "string" && m.puuid !== "" && m.puuid === me?.puuid);
+}
+
+/** Whether League lets me remove players. Clients without allowedKickOthers: the leader only. */
+export function canKick(lobby: RawLobby | null): boolean {
+  const me = lobby?.localMember;
+  return typeof me?.allowedKickOthers === "boolean" ? me.allowedKickOthers : !!me?.isLeader;
+}
+
+function memberView(lobby: RawLobby, m: RawLobbyMember, handles: Handles | undefined, names: ReadonlyMap<number, string>): LobbyMemberView {
+  const isMe = isMyMember(lobby, m);
+  const bot = m.isBot === true;
+  const own = [m.gameName, m.summonerName].find((n): n is string => typeof n === "string" && n.trim() !== "");
+  const looked = isId(m.summonerId) ? names.get(m.summonerId) : undefined;
+  const name = isMe ? PLACEHOLDER_NAMES.you : bot ? PLACEHOLDER_NAMES.bot : (own?.trim().slice(0, 32) ?? looked ?? PLACEHOLDER_NAMES.teammate);
+  return {
+    handle: handles && !bot && isId(m.summonerId) ? handles.handle("member", m.summonerId) : "",
+    name,
+    isMe,
+    isLeader: m.isLeader === true,
+  };
+}
+
+export function deriveLobby(
+  lobby: RawLobby | null,
+  queueName: string | null,
+  handles?: Handles,
+  names: ReadonlyMap<number, string> = new Map(),
+): LobbyView | null {
   if (!lobby) return null;
   const queueId = lobby.gameConfig?.queueId;
   return {
     queueId: Number.isInteger(queueId) ? (queueId as number) : null,
     queueName,
     isLeader: !!lobby.localMember?.isLeader,
+    canKick: canKick(lobby),
+    members: lobbyMembers(lobby).map((m) => memberView(lobby, m, handles, names)),
     canStartActivity: !!lobby.canStartActivity,
     memberCount: Array.isArray(lobby.members) ? lobby.members.length : 1,
     // Older clients don't send allowedInviteOthers; then only the leader is assumed to be allowed.
@@ -317,9 +368,9 @@ export class Store extends EventEmitter {
   /** Champions I can play (see ownership.ts), read once per champ select that has a bench. */
   private playable: ReadonlySet<number> | null = null;
   private playableFetchedAt = 0;
-  /** Riot ID game names of people who invited me, by summoner id. */
-  private inviterNames = new Map<number, string>();
-  private inviterLookups = new Set<number>();
+  /** Riot ID game names of people who invited me and of lobby members, by summoner id. */
+  private summonerNames = new Map<number, string>();
+  private summonerLookups = new Set<number>();
   private invitationPoll: NodeJS.Timeout | null = null;
   /** Opaque names the phone uses for rune pages, invitations and friends (see handles.ts). */
   readonly handles = new Handles();
@@ -376,8 +427,8 @@ export class Store extends EventEmitter {
     this.playableFetchedAt = 0;
     this.queueNames.clear();
     this.locale = null;
-    this.inviterNames.clear();
-    this.inviterLookups.clear();
+    this.summonerNames.clear();
+    this.summonerLookups.clear();
     this.handles.clear();
     this.clearPenalty();
     this.chat.attach(http);
@@ -625,7 +676,10 @@ export class Store extends EventEmitter {
 
     if (key === "search" || key === "searchState") this.notePenalty(key, this.raw[key]);
     if (key === "phase" && this.raw.phase !== null && MATCH_PHASES.has(this.raw.phase)) this.clearPenalty();
-    if (key === "lobby") void this.ensureQueueName(this.raw.lobby?.gameConfig?.queueId);
+    if (key === "lobby") {
+      void this.ensureQueueName(this.raw.lobby?.gameConfig?.queueId);
+      this.lookUpMembers();
+    }
     if (key === "invitations") this.lookUpInvitations();
 
     if (recompute) {
@@ -695,20 +749,32 @@ export class Store extends EventEmitter {
       if (inv?.state !== "Pending") continue;
       void this.ensureQueueName(inv.gameConfig?.queueId);
       const id = inv.fromSummonerId;
-      if (isId(id) && !this.inviterLookups.has(id) && this.inviterLookups.size < 200) {
-        this.inviterLookups.add(id);
-        void this.lookUpInviter(id);
+      if (isId(id) && !this.summonerLookups.has(id) && this.summonerLookups.size < 200) {
+        this.summonerLookups.add(id);
+        void this.lookUpSummoner(id);
       }
     }
   }
 
-  private async lookUpInviter(summonerId: number): Promise<void> {
+  /** Lobby members usually come without a name: look each one up once (not me, not bots). */
+  private lookUpMembers(): void {
+    const lobby = this.raw.lobby;
+    if (!lobby) return;
+    for (const m of lobbyMembers(lobby)) {
+      const id = m.summonerId;
+      if (!isId(id) || m.isBot === true || isMyMember(lobby, m) || this.summonerLookups.has(id) || this.summonerLookups.size >= 200) continue;
+      this.summonerLookups.add(id);
+      void this.lookUpSummoner(id);
+    }
+  }
+
+  private async lookUpSummoner(summonerId: number): Promise<void> {
     const http = this.http;
     if (!http) return;
     const s = await http.getOrNull<{ gameName?: unknown; displayName?: unknown }>(`/lol-summoner/v1/summoners/${summonerId}`);
     const name = [s?.gameName, s?.displayName].find((n): n is string => typeof n === "string" && n.trim() !== "");
     if (name && http === this.http) {
-      this.inviterNames.set(summonerId, name.trim().slice(0, 32));
+      this.summonerNames.set(summonerId, name.trim().slice(0, 32));
       this.recompute();
     }
   }
@@ -735,12 +801,12 @@ export class Store extends EventEmitter {
     return {
       lcu: this.lcuStatus ?? "searching",
       phase: connected ? r.phase : null,
-      lobby: connected ? deriveLobby(r.lobby, Number.isInteger(queueId) ? (this.queueNames?.get(queueId as number) ?? null) : null) : null,
+      lobby: connected ? deriveLobby(r.lobby, Number.isInteger(queueId) ? (this.queueNames?.get(queueId as number) ?? null) : null, this.handles, this.summonerNames) : null,
       queue: connected ? deriveQueue(search) : null,
       readyCheck: connected ? deriveReadyCheck(r.readyCheck) : null,
       champSelect: connected && r.session ? deriveChampSelect(r.session, r.pickable, r.bannable, Date.now(), r.subset, this.playable) : null,
       runes: connected ? deriveRunes(r.runePages, r.currentRunePage, this.handles) : null,
-      invitations: connected ? deriveInvitations(r.invitations, this.inviterNames, this.queueNames, this.handles) : [],
+      invitations: connected ? deriveInvitations(r.invitations, this.summonerNames, this.queueNames, this.handles) : [],
       game: connected && r.phase !== null && GAME_PHASES.has(r.phase) ? (this.liveGame?.stage ?? null) : null,
       chat: null,
       // derive() also runs from the constructor, before the fields above are set.
