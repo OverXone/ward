@@ -116,6 +116,8 @@ export const es: Dict = {
   cantStartYet: "Aún no se puede empezar. Revisa la sala en tu PC.",
   inviteFriends: "Invitar a amigos",
   prepicks: "Preselecciones",
+  prepicksCount: (p) => `${p.n} para ${p.role}`,
+  prepicksNone: "Ninguna aún",
   party: "Grupo",
   partyShort: "Gestionar",
   manageParty: "Gestionar grupo",

@@ -66,6 +66,28 @@ describe("deriveLobby members", () => {
     expect(view.canKick).toBe(false);
   });
 
+  it("gives every member their roles; mine come from localMember", () => {
+    const view = deriveLobby(
+      {
+        localMember: { ...ME, firstPositionPreference: "MIDDLE", secondPositionPreference: "JUNGLE" },
+        members: [
+          { ...ME, firstPositionPreference: "TOP", secondPositionPreference: "TOP" },
+          { ...DUO, firstPositionPreference: "BOTTOM", secondPositionPreference: "UTILITY" },
+          { ...MID, firstPositionPreference: "FILL", secondPositionPreference: "" },
+          { summonerId: 44 },
+        ],
+      },
+      null,
+      new Handles(),
+    )!;
+    expect(view.members.map((m) => m.roles)).toEqual([
+      ["MIDDLE", "JUNGLE"],
+      ["BOTTOM", "UTILITY"],
+      ["FILL", "UNSELECTED"],
+      ["UNSELECTED", "UNSELECTED"],
+    ]);
+  });
+
   it("names a member Teammate until their name is known, and matches me by puuid too", () => {
     const view = deriveLobby({ localMember: { puuid: "puuid-me" }, members: [{ puuid: "puuid-me" }, { summonerId: 22 }] }, null, new Handles())!;
     expect(view.members.map((m) => m.name)).toEqual(["You", "Teammate"]);

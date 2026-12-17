@@ -42,6 +42,8 @@ export interface LobbyMemberView {
   isLeader: boolean;
   /** Their profile icon id (0 when League doesn't say), for /api/profiles/{id}/image. */
   iconId: number;
+  /** Their first and second role (UNSELECTED when not chosen, or in modes without roles). */
+  roles: [Role, Role];
 }
 
 export interface LobbyView {

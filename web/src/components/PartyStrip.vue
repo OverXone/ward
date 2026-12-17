@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { LobbyMemberView, LobbyView } from "@shared/phone-api";
 import { computed } from "vue";
-import { displayName, t } from "../i18n";
+import { displayName, roleName, t } from "../i18n";
 import AssetImage from "./AssetImage.vue";
+import RoleIcon from "./RoleIcon.vue";
 
 /**
  * The party at a glance, like League's lobby: one slot per player (leader crowned, me in gold),
- * then open slots that invite friends. Tapping a player opens the party sheet.
+ * then open slots that invite friends. In modes with roles, each portrait carries that player's
+ * first and second role. Tapping a player opens the party sheet.
  */
 const props = defineProps<{ lobby: LobbyView }>();
 const emit = defineEmits<{ manage: []; invite: [] }>();
@@ -15,10 +17,20 @@ const PARTY_SLOTS = 5;
 const members = computed(() => props.lobby.members);
 const openSlots = computed(() => (props.lobby.canInvite ? Math.max(0, PARTY_SLOTS - members.value.length) : 0));
 const label = (m: LobbyMemberView) => displayName(m.name);
+const roles = computed(() => props.lobby.showRoles);
+/** Fill needs no second role, so it shows alone. */
+const badgeRoles = (m: LobbyMemberView) => (m.roles[0] === "FILL" ? [m.roles[0]] : m.roles);
+const roleText = (m: LobbyMemberView) => m.roles.filter((r) => r !== "UNSELECTED").map(roleName).join(" / ") || roleName("UNSELECTED");
+function slotLabel(m: LobbyMemberView): string {
+  const parts = [label(m)];
+  if (m.isLeader) parts.push(t("partyLeader"));
+  if (roles.value) parts.push(roleText(m));
+  return parts.join(", ");
+}
 </script>
 
 <template>
-  <div class="strip" role="list" :aria-label="t('party')">
+  <div class="strip" :class="{ roles }" role="list" :aria-label="t('party')">
     <button
       v-for="(m, i) in members"
       :key="m.handle || `m-${i}`"
@@ -26,7 +38,7 @@ const label = (m: LobbyMemberView) => displayName(m.name);
       role="listitem"
       class="slot"
       :class="{ me: m.isMe, leader: m.isLeader }"
-      :aria-label="m.isLeader ? `${label(m)}, ${t('partyLeader')}` : label(m)"
+      :aria-label="slotLabel(m)"
       @click="emit('manage')"
     >
       <span class="avatar">
@@ -34,6 +46,9 @@ const label = (m: LobbyMemberView) => displayName(m.name);
           <span class="initial">{{ label(m).slice(0, 1).toUpperCase() }}</span>
         </AssetImage>
         <span v-if="m.isLeader" class="crown" aria-hidden="true">♛</span>
+        <span v-if="roles" class="badges" aria-hidden="true">
+          <span v-for="(r, at) in badgeRoles(m)" :key="at" class="badge" :class="{ empty: r === 'UNSELECTED' }"><RoleIcon :role="r" /></span>
+        </span>
       </span>
       <span class="name">{{ label(m) }}</span>
     </button>
@@ -99,6 +114,32 @@ const label = (m: LobbyMemberView) => displayName(m.name);
   line-height: 1;
   color: var(--gold);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.badges {
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 1px;
+}
+.badge {
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border-radius: 50%;
+  background: #0e131d;
+  border: 1.5px solid #3a4660;
+  color: var(--gold);
+}
+.badge.empty {
+  color: var(--muted);
+}
+.slot.me .badge {
+  border-color: var(--gold);
+}
+.strip.roles .name {
+  margin-top: 10px;
 }
 .slot.open .avatar {
   border-style: dashed;

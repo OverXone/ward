@@ -98,6 +98,8 @@ export const en = {
   cantStartYet: "Can't start yet. Check the lobby on your PC.",
   inviteFriends: "Invite friends",
   prepicks: "Pre-picks",
+  prepicksCount: (p: { n: number; role: string }) => `${p.n} for ${p.role}`,
+  prepicksNone: "None yet",
   party: "Party",
   partyShort: "Manage",
   manageParty: "Manage party",

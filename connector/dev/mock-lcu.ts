@@ -450,6 +450,8 @@ function leaveLobby(): void {
   say("left the lobby");
 }
 
+/** Friends' roles in the mock lobby, picked by summoner id. */
+const FRIEND_ROLES: [string, string][] = [["BOTTOM", "UTILITY"], ["TOP", "FILL"], ["JUNGLE", "TOP"], ["UTILITY", "MIDDLE"]];
 // Lobby members carry no name (like LolLobbyLobbyParticipantDto on a live client); chat names come from the participants.
 let lobbyMembers: { summonerId: number; puuid: string }[] = [];
 /** Who leads the party (1002 = me). Handing over the lead (promote) changes it. */
@@ -473,7 +475,14 @@ function publishLobby(queueId: number): void {
       secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED",
     },
     gameConfig: { queueId, gameMode: q?.gameMode ?? "CLASSIC", showPositionSelector: !!q?.showPositionSelector, showQuickPlaySlotSelection: !!q?.showQuickPlaySlotSelection },
-    members: lobbyMembers.map((m) => ({ ...m, isLeader: m.summonerId === leaderId, summonerIconId: 4000 + (m.summonerId % 900) })),
+    members: lobbyMembers.map((m) => ({
+      ...m,
+      isLeader: m.summonerId === leaderId,
+      summonerIconId: 4000 + (m.summonerId % 900),
+      ...(m.summonerId === 1002
+        ? { firstPositionPreference: q?.showPositionSelector ? myRoles[0] : "UNSELECTED", secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED" }
+        : { firstPositionPreference: q?.showPositionSelector ? FRIEND_ROLES[m.summonerId % FRIEND_ROLES.length]![0] : "UNSELECTED", secondPositionPreference: q?.showPositionSelector ? FRIEND_ROLES[m.summonerId % FRIEND_ROLES.length]![1] : "UNSELECTED" }),
+    })),
     multiUserChatId: lobbyChat,
     multiUserChatPassword: "secret-chat-pw",
   });

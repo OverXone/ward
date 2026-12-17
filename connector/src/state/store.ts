@@ -180,6 +180,8 @@ export interface RawLobbyMember {
   gameName?: unknown;
   summonerName?: unknown;
   summonerIconId?: unknown;
+  firstPositionPreference?: unknown;
+  secondPositionPreference?: unknown;
 }
 
 /** The lobby's members, read from League's raw list. Who's who is matched by summoner id or puuid. */
@@ -211,6 +213,10 @@ function memberView(lobby: RawLobby, m: RawLobbyMember, handles: Handles | undef
     isMe,
     isLeader: m.isLeader === true,
     iconId: isId(m.summonerIconId) ? m.summonerIconId : 0,
+    // My own roles come from localMember, like LobbyView.roles, so the two never disagree.
+    roles: isMe
+      ? [roleOf(lobby.localMember?.firstPositionPreference), roleOf(lobby.localMember?.secondPositionPreference)]
+      : [roleOf(m.firstPositionPreference), roleOf(m.secondPositionPreference)],
   };
 }
 
