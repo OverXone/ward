@@ -75,7 +75,8 @@ describe("invitations view", () => {
       { from: "A friend", queueName: null, canAccept: true },
     ]);
     expect(h.resolve("invite", list[0]!.handle)).toBe("a1");
-    expect(JSON.stringify(list)).not.toMatch(/a1|fromSummonerId|"7"/);
+    // Quoted: a random handle can contain a1 by chance.
+    expect(JSON.stringify(list)).not.toMatch(/"a1"|fromSummonerId|"7"|:7\b/);
   });
 });
 
