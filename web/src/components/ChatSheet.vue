@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { displayName, lang, t } from "../i18n";
+import { chatTitle, displayName, lang, t } from "../i18n";
 import { app, markChatSeen, run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 import ChampIcon from "./ChampIcon.vue";
@@ -10,7 +10,7 @@ const emit = defineEmits<{ close: [] }>();
 
 const MAX = 200; // the connector's limit (MAX_CHAT_TEXT)
 const chat = computed(() => app.state?.chat ?? null);
-const title = computed(() => (chat.value?.kind === "champSelect" ? t("teamChat") : t("lobbyChat")));
+const title = computed(() => chatTitle(chat.value?.kind ?? "lobby"));
 const text = ref("");
 const sending = ref(false);
 const list = ref<HTMLElement | null>(null);

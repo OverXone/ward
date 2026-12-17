@@ -301,6 +301,9 @@ const URIS = {
   pickable: "/lol-champ-select/v1/pickable-champion-ids",
   bannable: "/lol-champ-select/v1/bannable-champion-ids",
   subset: "/lol-lobby-team-builder/champ-select/v1/subset-champion-list",
+  eog: "/lol-end-of-game/v1/eog-stats-block",
+  ballot: "/lol-honor-v2/v1/ballot",
+  mastery: "/lol-end-of-game/v1/champion-mastery-updates",
 };
 
 function set(uri: string, value: unknown): void {
@@ -328,15 +331,17 @@ const conversations = new Map<string, MockConversation>([
   ["2001@mock.pvp.net", { id: "2001@mock.pvp.net", type: "chat", messages: [{ id: "dm-1", type: "chat", body: "private: not for the lobby", fromPuuid: FRIENDS[0]!.puuid, timestamp: new Date().toISOString() }] }],
 ]);
 let lobbyChat: string | null = null;
+let postGameChat: string | null = null;
 let champSelectChat: string | null = null;
 let nextChat = 1;
 let nextMessage = 1;
 
 /** Opens a group chat; returns its multiUserChatId (the conversation id is that plus a domain, like on a live client). */
-function openChat(kind: "lobby" | "champSelect"): string {
-  const muc = `${kind === "lobby" ? "lobby" : "champ-select"}-${nextChat++}`;
-  const id = `${muc}@${kind === "lobby" ? "sec" : "champ-select"}.mock.pvp.net`;
-  conversations.set(id, { id, type: kind === "lobby" ? "customGame" : "championSelect", messages: [] });
+function openChat(kind: "lobby" | "champSelect" | "postGame"): string {
+  const prefix = { lobby: "lobby", champSelect: "champ-select", postGame: "post-game" }[kind];
+  const muc = `${prefix}-${nextChat++}`;
+  const id = `${muc}@${kind === "lobby" ? "sec" : prefix}.mock.pvp.net`;
+  conversations.set(id, { id, type: { lobby: "customGame", champSelect: "championSelect", postGame: "postGame" }[kind], messages: [] });
   emit(`${CHAT}/${id}`, "Create", { id });
   return muc;
 }
@@ -398,6 +403,7 @@ function teammateWrites(): void {
 function replyTo(muc: string | null): void {
   if (!muc) return;
   if (muc === champSelectChat) later(1200, () => postChat(muc, allySender(1), "ok"));
+  else if (muc === postGameChat) later(1200, () => postChat(muc, allySender(7), "you too"));
   else {
     const friend = lobbyMembers.find((m) => m.summonerId !== 1002);
     if (friend) later(1200, () => postChat(muc, friendSender(friend.summonerId), "👍"));
@@ -444,6 +450,8 @@ function leaveLobby(): void {
   say("left the lobby");
 }
 
+/** Friends' roles in the mock lobby, picked by summoner id. */
+const FRIEND_ROLES: [string, string][] = [["BOTTOM", "UTILITY"], ["TOP", "FILL"], ["JUNGLE", "TOP"], ["UTILITY", "MIDDLE"]];
 // Lobby members carry no name (like LolLobbyLobbyParticipantDto on a live client); chat names come from the participants.
 let lobbyMembers: { summonerId: number; puuid: string }[] = [];
 /** Who leads the party (1002 = me). Handing over the lead (promote) changes it. */
@@ -467,7 +475,14 @@ function publishLobby(queueId: number): void {
       secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED",
     },
     gameConfig: { queueId, gameMode: q?.gameMode ?? "CLASSIC", showPositionSelector: !!q?.showPositionSelector, showQuickPlaySlotSelection: !!q?.showQuickPlaySlotSelection },
-    members: lobbyMembers.map((m) => ({ ...m, isLeader: m.summonerId === leaderId })),
+    members: lobbyMembers.map((m) => ({
+      ...m,
+      isLeader: m.summonerId === leaderId,
+      summonerIconId: 4000 + (m.summonerId % 900),
+      ...(m.summonerId === 1002
+        ? { firstPositionPreference: q?.showPositionSelector ? myRoles[0] : "UNSELECTED", secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED" }
+        : { firstPositionPreference: q?.showPositionSelector ? FRIEND_ROLES[m.summonerId % FRIEND_ROLES.length]![0] : "UNSELECTED", secondPositionPreference: q?.showPositionSelector ? FRIEND_ROLES[m.summonerId % FRIEND_ROLES.length]![1] : "UNSELECTED" }),
+    })),
     multiUserChatId: lobbyChat,
     multiUserChatPassword: "secret-chat-pw",
   });
@@ -480,6 +495,9 @@ function toLobby(queueId = 420, leader = true, others: number[] = [], fresh = tr
   sentInvites = [];
   closeChat(champSelectChat);
   champSelectChat = null;
+  closeChat(postGameChat);
+  postGameChat = null;
+  set(URIS.ballot, null);
   if (fresh || !lobbyChat) {
     closeChat(lobbyChat);
     lobbyChat = openChat("lobby");
@@ -814,6 +832,7 @@ function finishCurrentTurn(): void {
 
 function toGame(): void {
   clearTimers();
+  if (session) lastGamePlayers = (session as any).myTeam.concat((session as any).theirTeam);
   session = null;
   closeChat(champSelectChat);
   closeChat(lobbyChat);
@@ -831,15 +850,139 @@ function toGame(): void {
 /** The queue of the last game, for Play again (League keeps the mode). */
 let lastGameQueue = 420;
 
+/** The champ-select players of the last game (empty when the game was started with g from no champ select). */
+let lastGamePlayers: any[] = [];
+let nextGameId = 7_000_000_001;
+const ITEM_BUILDS = [
+  [3078, 3071, 3053, 3111, 6333, 0, 3364],
+  [6692, 3142, 3814, 3158, 0, 0, 3364],
+  [6655, 3157, 3020, 4645, 3089, 1058, 3340],
+  [3031, 3094, 3006, 3036, 1038, 0, 3363],
+  [3190, 3109, 3117, 2065, 0, 0, 3364],
+];
+const ITEMS: Record<number, string> = {
+  1038: "1038_Marksman_T1_BFSword", 1058: "1058_Mage_T1_NeedlesslyLargeRod", 2065: "2065_Support_T3_ShurelyasBattlesong",
+  3006: "3006_Class_T2_BerserkersGreaves", 3020: "3020_Mage_T2_SorcerersShoes", 3031: "3031_Marksman_T3_InfinityEdge",
+  3036: "3036_Marksman_T3_LordDominiksRegards", 3053: "3053_Fighter_T3_SteraksGage", 3071: "3071_Fighter_T3_BlackCleaver",
+  3078: "3078_Fighter_T3_TrinityForce", 3089: "3089_Mage_T3_RabadonsDeathcap", 3094: "3094_Marksman_T3_RapidFirecannon",
+  3109: "3109_Tank_T3_KnightsVow", 3111: "3111_Class_T2_MercurysTreads", 3117: "3117_Class_T2_BootsofMobility",
+  3142: "3142_Assassin_T3_YoumuusGhostblade", 3157: "3157_Mage_T3_ZhonyasHourglass", 3158: "3158_Class_T2_IonianBootsofLucidity",
+  3190: "3190_Support_T3_LocketoftheIronSolari", 3340: "3340_Trinket_T1_WardingTotem", 3363: "3363_Trinket_T2_FarsightAlteration",
+  3364: "3364_Trinket_T2_OracleLens", 3814: "3814_Assassin_T3_EdgeofNight", 4645: "4645_Mage_T3_Shadowflame",
+  6333: "6333_Fighter_T3_DeathsDance", 6655: "6655_Mage_T4_LudensCompanion", 6692: "6692_Assassin_T4_Eclipse",
+};
+const itemIcon = (id: number) => `/lol-game-data/assets/ASSETS/Items/Icons2D/${ITEMS[id]}.png`;
+
+/** League's end-of-game stats for the last game: my team wins, with made-up but plausible numbers. */
+function eogStats(gameId: number, chatId: string): unknown {
+  const positions = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
+  const fallback = [266, 64, 103, 222, 412, 86, 875, 1, 51, 89];
+  const names = ["Teemo Enjoyer", "JungleDiff", "You", "AdcMain", "WardBot", "Sh0tcaller", "GankPlank", "MidOrFeed", "CritOrQuit", "HookCity"];
+  const kda = [[7, 4, 6], [5, 6, 12], [11, 3, 8], [9, 5, 7], [1, 4, 19], [4, 7, 3], [6, 8, 5], [3, 6, 4], [8, 7, 2], [0, 5, 9]];
+  const cs = [[212, 8], [38, 164], [241, 12], [268, 4], [31, 0], [198, 4], [22, 151], [187, 10], [233, 2], [28, 0]];
+  const player = (i: number) => {
+    const fromCs = lastGamePlayers[i];
+    const mine = i === LOCAL_CELL;
+    const [k, d, a] = kda[i] as [number, number, number];
+    const [minions, monsters] = cs[i] as [number, number];
+    return {
+      puuid: mine ? "mock-puuid" : `puuid-${i}`,
+      summonerId: 1000 + i,
+      riotIdGameName: mine ? "You" : names[i],
+      riotIdTagLine: "EUW",
+      summonerName: "",
+      botPlayer: false,
+      championId: fromCs?.championId > 0 ? fromCs.championId : fallback[i],
+      championName: "",
+      gameId,
+      items: ITEM_BUILDS[i % 5],
+      spell1Id: i % 5 === 1 ? 11 : 4,
+      spell2Id: [12, 4, 14, 7, 3][i % 5],
+      selectedPosition: positions[i % 5],
+      detectedTeamPosition: positions[i % 5],
+      leaver: i === 9,
+      wasAfk: false,
+      level: 120 + i * 37,
+      teamId: i < 5 ? 100 : 200,
+      isLocalPlayer: mine,
+      stats: {
+        CHAMPIONS_KILLED: k,
+        NUM_DEATHS: d,
+        ASSISTS: a,
+        MINIONS_KILLED: minions,
+        NEUTRAL_MINIONS_KILLED: monsters,
+        GOLD_EARNED: 7000 + (k * 450 + a * 160 + (minions + monsters) * 21),
+        TOTAL_DAMAGE_DEALT_TO_CHAMPIONS: 6000 + k * 1900 + a * 420 + ((i * 1373) % 4000),
+        VISION_SCORE: i % 5 === 4 ? 71 : 14 + ((i * 7) % 20),
+        LEVEL: 13 + ((i * 3) % 6),
+        WIN: i < 5 ? 1 : 0,
+      },
+    };
+  };
+  const team = (from: number, won: boolean) => ({
+    teamId: from === 0 ? 100 : 200,
+    isPlayerTeam: from === 0,
+    isWinningTeam: won,
+    isBottomTeam: from === 0,
+    name: "",
+    tag: "",
+    fullId: "",
+    memberStatusString: "",
+    stats: {},
+    players: [0, 1, 2, 3, 4].map((j) => player(from + j)),
+  });
+  return {
+    gameId,
+    gameLength: 1843,
+    gameMode: "CLASSIC",
+    queueType: "RANKED_SOLO_5x5",
+    ranked: true,
+    invalid: false,
+    multiUserChatId: chatId,
+    teams: [team(0, true), team(5, false)],
+    localPlayer: player(LOCAL_CELL),
+    gameEndedInEarlySurrender: false,
+    teamEarlySurrendered: false,
+  };
+}
+
 /** The game ends: WaitingForStats, then the honor vote (PreEndOfGame), then the stats screen (EndOfGame). */
 function endGame(): void {
   clearTimers();
   lastGameQueue = ((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? lastGameQueue;
   set(URIS.lobby, null);
   set(URIS.phase, "WaitingForStats");
-  later(2000, () => set(URIS.phase, "PreEndOfGame"));
-  later(5000, () => set(URIS.phase, "EndOfGame"));
-  say("phase WaitingForStats -> PreEndOfGame (2 s) -> EndOfGame (5 s)");
+  const gameId = nextGameId++;
+  later(2000, () => {
+    postGameChat = openChat("postGame");
+    const eog = eogStats(gameId, postGameChat) as any;
+    set(URIS.eog, eog);
+    const ally = (p: any) => ({ puuid: p.puuid, summonerId: p.summonerId, summonerName: p.riotIdGameName, championName: "", championId: p.championId, skinSplashPath: "", role: p.selectedPosition, botPlayer: false });
+    set(URIS.ballot, {
+      gameId,
+      eligibleAllies: eog.teams[0].players.filter((p: any) => !p.isLocalPlayer).map(ally),
+      eligibleOpponents: eog.teams[1].players.map(ally),
+      honoredPlayers: [],
+      // Like a live client (2026-12-17): one vote from this game plus three banked.
+      votePool: { votes: 4, fromGamePlayed: 1, fromHighHonor: 0, fromRecentHonors: 0, fromRollover: 3 },
+    });
+    set(URIS.phase, "PreEndOfGame");
+    later(1500, () => postChat(postGameChat, allySender(7), "gg wp"));
+  });
+  later(3500, () =>
+    set(URIS.mastery, {
+      gameId,
+      championId: (state[URIS.eog] as any)?.localPlayer?.championId,
+      grade: "S-",
+      pointsGained: 1240,
+      level: 7,
+      hasLeveledUp: false,
+      memberGrades: (state[URIS.eog] as any)?.teams[0].players.map((p: any, i: number) => ({ puuid: p.puuid, championId: p.championId, grade: ["A", "B+", "S-", "A-", "S"][i] })),
+    }),
+  );
+  // The live client left the ballot as it was when the honor screen closed.
+  later(22_000, () => set(URIS.phase, "EndOfGame"));
+  say("phase WaitingForStats -> PreEndOfGame with honor vote (2 s) -> EndOfGame (22 s)");
 }
 
 // ---------- the game's Live Client Data API ----------
@@ -930,7 +1073,7 @@ async function handle(req: any, res: any): Promise<void> {
   }
   const icon = /^\/lol-game-data\/assets\/v1\/champion-icons\/(\d+)\.png$/.exec(p);
   if (m === "GET" && icon) {
-    const buf = ICONS.get(Number(icon[1]));
+    const buf = savedAsset(p) ?? ICONS.get(Number(icon[1]));
     if (!buf) return lcuError(res, 404, "no icon");
     return void res.writeHead(200, { "Content-Type": "image/png" }).end(buf);
   }
@@ -942,7 +1085,7 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "GET" && spellIcon) {
     const sp = SPELLS.find((x) => x.name === spellIcon[1]);
     if (!sp) return lcuError(res, 404, "no icon");
-    return void res.writeHead(200, { "Content-Type": "image/png" }).end(SPELL_ICONS.get(sp.id));
+    return void res.writeHead(200, { "Content-Type": "image/png" }).end(savedAsset(p) ?? SPELL_ICONS.get(sp.id));
   }
   if (m === "GET" && p === "/lol-summoner/v1/current-summoner") {
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ summonerId: 1002, gameName: "You", puuid: "mock-puuid" }));
@@ -993,6 +1136,27 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "POST" && (p === "/lol-lobby/v2/eligibility/party" || p === "/lol-lobby/v2/eligibility/self")) {
     const size = p.endsWith("party") && state[URIS.phase] === "Lobby" ? lobbyMembers.length : 1;
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(eligibility(size)));
+  }
+  if (m === "GET" && p === "/lol-game-data/assets/v1/items.json") {
+    const list = Object.keys(ITEMS).map((id) => ({ id: Number(id), name: ITEMS[Number(id)]!.split("_").pop(), iconPath: itemIcon(Number(id)) }));
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(list));
+  }
+  if (m === "GET" && p.startsWith("/lol-game-data/assets/ASSETS/Items/Icons2D/")) {
+    return void res.writeHead(200, { "Content-Type": "image/png" }).end(savedAsset(p) ?? jpgLike(p.length));
+  }
+  if (m === "POST" && p === "/lol-honor-v2/v1/honor-player") {
+    // Live client, 2026-12-17: answered 200, recorded nothing and closed the vote.
+    if (state[URIS.phase] === "PreEndOfGame") set(URIS.phase, "EndOfGame");
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify("OK"));
+  }
+  if (m === "POST" && p === "/lol-honor/v1/honor") {
+    const ballot = state[URIS.ballot] as any;
+    const puuid = body?.recipientPuuid;
+    if (!ballot || state[URIS.phase] !== "PreEndOfGame") return lcuError(res, 400, "HONOR_NOT_AVAILABLE");
+    if (ballot.honoredPlayers.length >= ballot.votePool.votes) return lcuError(res, 400, "NO_VOTES_LEFT");
+    if (!ballot.eligibleAllies.concat(ballot.eligibleOpponents).some((x: any) => x.puuid === puuid)) return lcuError(res, 400, "INELIGIBLE_PLAYER");
+    set(URIS.ballot, { ...ballot, honoredPlayers: [...ballot.honoredPlayers, { recipientPuuid: puuid, honorType: body?.honorType }] });
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify("OK"));
   }
   if (m === "POST" && p === "/lol-lobby/v2/play-again") {
     const phase = state[URIS.phase];

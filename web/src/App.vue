@@ -8,6 +8,7 @@ import LobbyScreen from "./screens/LobbyScreen.vue";
 import PairScreen from "./screens/PairScreen.vue";
 import QueueScreen from "./screens/QueueScreen.vue";
 import ReadyCheckScreen from "./screens/ReadyCheckScreen.vue";
+import PostGameScreen from "./screens/PostGameScreen.vue";
 import StatusScreen from "./screens/StatusScreen.vue";
 import { t } from "./i18n";
 import { app, run, unpairPhone } from "./store";
@@ -19,7 +20,8 @@ type View =
   | { kind: "lobby" }
   | { kind: "queue" }
   | { kind: "ready" }
-  | { kind: "champ" };
+  | { kind: "champ" }
+  | { kind: "postGame" };
 
 const view = computed<View>(() => {
   if (app.pairing) return { kind: "status", title: t("signingIn"), spinner: true };
@@ -48,6 +50,7 @@ const view = computed<View>(() => {
       return { kind: "status", title: t("gameOver"), sub: t("gameOverStats"), spinner: true };
     case "PreEndOfGame":
     case "EndOfGame":
+      if (s.postGame) return { kind: "postGame" };
       return { kind: "status", title: t("gameOver"), sub: t("gameOverSub"), emoji: "🏁" };
     case null:
       return { kind: "status", title: t("leagueStarting"), spinner: true };
@@ -110,6 +113,7 @@ async function unpair() {
   <QueueScreen v-else-if="view.kind === 'queue'" :queue="app.state!.queue" :queue-name="app.state!.lobby?.queueName ?? null" />
   <ReadyCheckScreen v-else-if="view.kind === 'ready'" :ready-check="app.state!.readyCheck!" />
   <ChampSelectScreen v-else-if="view.kind === 'champ'" :cs="app.state!.champSelect!" :runes="app.state!.runes" />
+  <PostGameScreen v-else-if="view.kind === 'postGame'" :post="app.state!.postGame!" />
   <Transition name="toast">
     <div v-if="app.toast" class="toast" :class="app.toast.kind" role="alert">{{ app.toast.text }}</div>
   </Transition>

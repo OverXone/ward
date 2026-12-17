@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /** An on/off switch with a label and a hint underneath. */
-defineProps<{ label: string; hint?: string; on: boolean; disabled?: boolean }>();
+defineProps<{ label: string; hint?: string; on: boolean; disabled?: boolean; bare?: boolean }>();
 defineEmits<{ toggle: [] }>();
 </script>
 
 <template>
-  <button class="switch" type="button" role="switch" :aria-checked="on" :disabled="disabled" @click="$emit('toggle')">
+  <button class="switch" :class="{ bare }" type="button" role="switch" :aria-checked="on" :disabled="disabled" @click="$emit('toggle')">
     <span class="text">
       <span class="label">{{ label }}</span>
       <span v-if="hint" class="hint">{{ hint }}</span>
@@ -29,6 +29,12 @@ defineEmits<{ toggle: [] }>();
   color: inherit;
   font: inherit;
   text-align: left;
+}
+.switch.bare {
+  min-height: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
 }
 .text {
   display: flex;

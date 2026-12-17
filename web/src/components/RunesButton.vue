@@ -6,14 +6,14 @@ import AssetImage from "./AssetImage.vue";
 import RunesSheet from "./RunesSheet.vue";
 
 /** Shows the current rune page (its keystone); tapping opens the page picker and editor. */
-const props = withDefaults(defineProps<{ runes: RunesView; championId?: number }>(), { championId: 0 });
+const props = withDefaults(defineProps<{ runes: RunesView; championId?: number; card?: boolean }>(), { championId: 0, card: false });
 const open = ref(false);
 const current = computed(() => props.runes.pages.find((p) => p.isCurrent) ?? null);
 </script>
 
 <template>
-  <button class="runes" :aria-label="t('runesLabel', { name: current?.name ?? t('runesNone') })" @click="open = true">
-    <AssetImage v-if="current?.perkIds[0]" kind="perk" :id="current.perkIds[0]" :width="28" class="icon key" />
+  <button class="runes" :class="{ card }" :aria-label="t('runesLabel', { name: current?.name ?? t('runesNone') })" @click="open = true">
+    <AssetImage v-if="current?.perkIds[0]" kind="perk" :id="current.perkIds[0]" :width="card ? 32 : 28" class="icon key" />
     <AssetImage v-else-if="current?.primaryStyleId" kind="style" :id="current.primaryStyleId" :width="26" class="icon" />
     <span class="text">
       <span class="label">{{ t("runes") }}</span>
@@ -38,6 +38,19 @@ const current = computed(() => props.runes.pages.find((p) => p.isCurrent) ?? nul
   color: var(--text);
   font: inherit;
   text-align: left;
+}
+.runes.card {
+  min-height: 60px;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+}
+.runes.card .name {
+  font-size: 15px;
+  font-weight: 700;
+}
+.runes:active {
+  background: var(--surface-2);
 }
 .runes .icon {
   border-radius: 50%;

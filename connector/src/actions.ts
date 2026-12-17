@@ -14,6 +14,7 @@ import { HANDLE_RE, type HandleKind, type Handles } from "./handles";
 import { lcuErrorMessage, type HttpMethod, type LcuHttp } from "./lcu/http";
 import type { RuneRecommendation } from "./loadout";
 import { listQueues } from "./queues";
+import { honorablePlayers, honorsLeft, samePuuid, type RawBallot } from "./post-game";
 import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
 import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
 import { PAGE_PERKS, pageProblem, RUNE_PAGE_NAME_MAX, type RunePageDraft, type RuneTree } from "./shared/runes";
@@ -301,6 +302,34 @@ function swapAction(verb: SwapVerb): ActionDef {
   };
 }
 
+// ---------- honor ----------
+
+const HONOR_BALLOT = "/lol-honor-v2/v1/ballot";
+/** The honor League's own vote records: the live ballot listed honorType "HEART" (2026-12-17). */
+export const HONOR_TYPE = "HEART";
+
+/**
+ * Honors through POST /lol-honor/v1/honor { recipientPuuid, honorType }, the shape the ballot lists
+ * honors in. The client also lists POST /lol-honor-v2/v1/honor-player, but on the live client
+ * (2026-12-17) it answered 200, recorded nothing and closed the vote at once, so it is never called.
+ * The honor only counts once the ballot lists it.
+ */
+async function sendHonor(http: LcuHttp, target: { puuid?: unknown }): Promise<void> {
+  const puuid = target.puuid as string;
+  const path = "/lol-honor/v1/honor";
+  const status = await call(http, "POST", path, { recipientPuuid: puuid, honorType: HONOR_TYPE });
+  for (let i = 0; i < 4 && status !== 404; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 300));
+    const now = await http.getOrNull<RawBallot>(HONOR_BALLOT);
+    if ((now?.honoredPlayers ?? []).some((h) => samePuuid(h?.recipientPuuid, puuid))) {
+      log.info("Honored a player");
+      return;
+    }
+  }
+  log.info(`Honor: POST ${path} answered ${status}, but the ballot doesn't list the honor`);
+  throw new ActionError(502, "honorNotTaken");
+}
+
 // ---------- chat ----------
 
 /** The message the phone wants to send, as one line of plain text. */
@@ -320,6 +349,7 @@ const HANDLE_GONE: Record<HandleKind, MsgCode> = {
   invite: "inviteGone",
   friend: "friendGone",
   member: "memberGone",
+  player: "playerGone",
 };
 
 function handleFrom(input: Input, key: string): string {
@@ -514,6 +544,21 @@ const ACTIONS = {
     async run(_input, http) {
       if (!AFTER_GAME.has((await getPhase(http)) ?? "")) throw new ActionError(409, "gameNotOver");
       if ((await call(http, "POST", "/lol-lobby/v2/play-again")) === 404) throw new ActionError(502, "playAgainUnsupported");
+    },
+  },
+  /** Honors a player from the end-of-game screen, like clicking them in League's honor vote. */
+  "honor/player": {
+    keys: ["player"],
+    validate: (input) => void handleFrom(input, "player"),
+    async run(input, http, ctx) {
+      const puuid = resolveHandle(ctx, "player", handleFrom(input, "player"));
+      // League's honor vote is open only on its first end-of-game screen.
+      if ((await getPhase(http)) !== "PreEndOfGame") throw new ActionError(409, "honorClosed");
+      const ballot = await http.getOrNull<RawBallot>(HONOR_BALLOT);
+      if (honorsLeft(ballot) <= 0) throw new ActionError(409, "noHonorsLeft");
+      const target = honorablePlayers(ballot).find((p) => samePuuid(p.puuid, puuid));
+      if (!target) throw new ActionError(409, "cantHonorPlayer");
+      await sendHonor(http, target);
     },
   },
   "queue/start": {

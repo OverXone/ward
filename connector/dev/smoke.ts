@@ -159,7 +159,7 @@ async function main() {
 
   // --- lobby controls when someone else leads ---
   await waitFor("host named", () => state?.lobby?.members.some((m) => !m.isMe && m.isLeader && m.name === "DuoPartner"));
-  check(state!.lobby!.members.every((m) => Object.keys(m).sort().join() === "handle,isLeader,isMe,name"), "lobby members carry only a handle, a name and who leads");
+  check(state!.lobby!.members.every((m) => Object.keys(m).sort().join() === "handle,iconId,isLeader,isMe,name,roles"), "lobby members carry only a handle, a name, an icon, roles and who leads");
   const lobbyHost = state!.lobby!.members.find((m) => !m.isMe)!;
   const meHandle = state!.lobby!.members.find((m) => m.isMe)!.handle;
   check(!state!.lobby!.canKick, "can't kick when someone else leads");
@@ -294,7 +294,19 @@ async function main() {
   mockKey("e");
   await waitFor("stats loading", () => state?.phase === "WaitingForStats");
   check((await act("lobby/play-again")).status === 409, "no Play again while the stats load");
-  await waitFor("honor screen", () => state?.phase === "PreEndOfGame", 10_000);
+  await waitFor("honor screen", () => state?.phase === "PreEndOfGame" && !!state.postGame, 10_000);
+  const endScreen = state!.postGame!;
+  const everyone = endScreen.teams.flatMap((t) => t.players);
+  check(endScreen.result === "victory" && endScreen.teams[0]!.isMine && everyone.filter((p) => p.isMe).length === 1, "end-of-game scoreboard: my team first, me in it");
+  check(endScreen.honorsLeft === 4 && everyone.filter((p) => p.honor).length === 9, "honor offered for allies and opponents");
+  check(!JSON.stringify(endScreen).includes("puuid"), "no puuid on the end-of-game screen");
+  const pick = everyone.find((p) => p.honor && !p.isMe)!;
+  check((await act("honor/player", { player: pick.honor })).status === 204, "honor a player");
+  await waitFor("honored", () => state?.postGame?.teams.flatMap((t) => t.players).some((p) => p.honored && p.name === pick.name) === true);
+  check(state!.postGame!.honorsLeft === 3, "one honor used, three left");
+  check((await act("honor/player", { player: pick.honor })).status === 409, "can't honor the same player twice");
+  await waitFor("game chat", () => state?.chat?.kind === "postGame", 10_000);
+  check(true, "end-of-game chat followed");
   check((await act("lobby/play-again")).status === 204, "Play again from the end-of-game screen");
   await waitFor("lobby after Play again", () => state?.phase === "Lobby" && state.lobby?.queueId === 420, 10_000);
   check(true, "back in a lobby in the same mode");
