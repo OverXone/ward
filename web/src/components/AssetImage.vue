@@ -22,7 +22,7 @@ watch(
 <template>
   <div class="asset" :style="{ width: width + 'px', height: (height || width) + 'px' }" :title="label">
     <img v-if="src" :src="src" alt="" draggable="false" />
-    <span v-else-if="label" class="fallback">{{ label.slice(0, 2) }}</span>
+    <slot v-else><span v-if="label" class="fallback">{{ label.slice(0, 2) }}</span></slot>
   </div>
 </template>
 

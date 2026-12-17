@@ -4,6 +4,7 @@ import { ref } from "vue";
 import { roleName, t } from "../i18n";
 import { run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
+import RoleIcon from "./RoleIcon.vue";
 
 /** My first and second role in the lobby, each opening a sheet with the six choices. */
 const props = defineProps<{ roles: [Role, Role] }>();
@@ -42,8 +43,11 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
 <template>
   <section class="roles" :aria-label="t('yourRoles')">
     <button v-for="at in [0, 1] as const" :key="at" class="role" :class="{ empty: roles[at] === 'UNSELECTED' }" :disabled="at === 1 && !secondOpen()" @click="slot = at">
-      <span class="label">{{ slotName(at) }}</span>
-      <span class="value">{{ at === 1 && roles[0] === "FILL" ? t("notNeeded") : roleName(roles[at]) }}</span>
+      <span class="ring" :class="{ on: roles[at] !== 'UNSELECTED' }"><RoleIcon :role="at === 1 && roles[0] === 'FILL' ? 'FILL' : roles[at]" /></span>
+      <span class="text">
+        <span class="label">{{ slotName(at) }}</span>
+        <span class="value">{{ at === 1 && roles[0] === "FILL" ? t("notNeeded") : roleName(roles[at]) }}</span>
+      </span>
     </button>
   </section>
   <BottomSheet v-if="slot !== null" :title="slotName(slot)" :done-label="t('cancel')" @close="slot = null">
@@ -56,6 +60,7 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
         :disabled="busy || (slot === 1 && r === roles[0] && roles[1] === 'UNSELECTED')"
         @click="choose(r)"
       >
+        <span class="option-icon"><RoleIcon :role="r" /></span>
         {{ roleName(r) }}
         <span v-if="roles[1 - slot] === r" class="hint">{{ slot === 0 ? t("yourSecond") : t("yourFirst") }}</span>
       </button>
@@ -65,25 +70,44 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
 
 <style scoped>
 .roles {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
 }
 .role {
-  flex: 1;
   min-width: 0;
-  min-height: 56px;
+  min-height: 62px;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 6px 14px;
-  border-radius: 12px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface);
   text-align: left;
 }
 .role.empty {
   border-color: var(--gold);
+}
+.ring {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 9px;
+  border-radius: 50%;
+  color: var(--muted);
+  background: radial-gradient(circle at 50% 35%, #1d2638, #0e131d 70%);
+  border: 2px solid rgba(214, 180, 106, 0.35);
+}
+.ring.on {
+  color: var(--gold);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(214, 180, 106, 0.12), inset 0 0 14px rgba(214, 180, 106, 0.18);
+}
+.text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 .role:disabled {
   opacity: 0.45;
@@ -95,8 +119,11 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
   letter-spacing: 0.08em;
 }
 .value {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .role.empty .value {
   color: var(--gold);
@@ -108,7 +135,7 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
   flex: none;
 }
 .option {
-  min-height: 64px;
+  min-height: 78px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -119,6 +146,11 @@ async function choose(role: Exclude<Role, "UNSELECTED">) {
   border: 1px solid transparent;
   font-weight: 700;
   font-size: 16px;
+}
+.option-icon {
+  width: 26px;
+  height: 26px;
+  color: var(--gold);
 }
 .option.current {
   border-color: var(--gold);

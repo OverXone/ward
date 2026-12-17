@@ -1,5 +1,6 @@
 /**
- * Opaque handles for League objects the phone needs to point at (rune pages, invitations, friends, lobby members).
+ * Opaque handles for League objects the phone needs to point at (rune pages, invitations, friends,
+ * lobby members, players to honor).
  *
  * The phone never sees or sends an LCU id: it gets a random handle per object, the connector maps
  * it back, and the action then re-checks that object against a fresh list from the client.
@@ -8,7 +9,7 @@
 
 import { randomBytes } from "node:crypto";
 
-export type HandleKind = "page" | "invite" | "friend" | "member";
+export type HandleKind = "page" | "invite" | "friend" | "member" | "player";
 type Key = string | number;
 
 const MAX = 2000;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { displayName, t } from "../i18n";
+import { chatTitle, displayName, t } from "../i18n";
 import { app, unreadChat } from "../store";
 import ChatSheet from "./ChatSheet.vue";
 
@@ -8,7 +8,7 @@ import ChatSheet from "./ChatSheet.vue";
  * Opens the chat. Full size shows the latest message; compact (champ select header) is just an
  * icon. Both show how many messages from others are unread. Hidden when there's no chat.
  */
-withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
+withDefaults(defineProps<{ compact?: boolean; line?: boolean }>(), { compact: false, line: false });
 
 const chat = computed(() => app.state?.chat ?? null);
 const unread = computed(() => unreadChat());
@@ -25,7 +25,7 @@ const label = computed(() => (unread.value ? t("chatUnread", { n: unread.value }
 
 <template>
   <template v-if="chat">
-    <button class="chat-btn" :class="{ compact }" type="button" :aria-label="label" @click="open = true">
+    <button class="chat-btn" :class="{ compact, line }" type="button" :aria-label="label" @click="open = true">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
         <path
           d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.4c-.5.4-1.3 0-1.3-.6V16A2.5 2.5 0 0 1 4 13.5z"
@@ -35,8 +35,12 @@ const label = computed(() => (unread.value ? t("chatUnread", { n: unread.value }
           stroke-linejoin="round"
         />
       </svg>
-      <span v-if="!compact" class="text">
-        <span class="name">{{ chat.kind === "champSelect" ? t("teamChat") : t("lobbyChat") }}</span>
+      <span v-if="line" class="preview one">
+        <template v-if="last"><b>{{ displayName(last.from) }}:</b> {{ last.text }}</template>
+        <template v-else>{{ chatTitle(chat.kind) }} · {{ t("noMessagesYet") }}</template>
+      </span>
+      <span v-else-if="!compact" class="text">
+        <span class="name">{{ chatTitle(chat.kind) }}</span>
         <span class="preview">
           <template v-if="last">{{ displayName(last.from) }}: {{ last.text }}</template>
           <template v-else>{{ t("noMessagesYet") }}</template>
@@ -64,6 +68,24 @@ const label = computed(() => (unread.value ? t("chatUnread", { n: unread.value }
 }
 .chat-btn:active {
   background: var(--surface-2);
+}
+.chat-btn.line {
+  min-height: 48px;
+  padding: 6px 14px;
+  gap: 10px;
+}
+.chat-btn.line .icon {
+  width: 22px;
+  height: 22px;
+}
+.preview.one {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+.preview.one b {
+  color: var(--text);
+  font-weight: 600;
 }
 .chat-btn.compact {
   width: 48px;

@@ -5,7 +5,7 @@
  */
 
 import { fill, MESSAGES, PLACEHOLDER_NAMES, type FriendStatus, type Msg, type MsgCode, type Template } from "@shared/messages";
-import type { QueueOption, Role } from "@shared/phone-api";
+import type { ChatRoomKind, QueueOption, Role } from "@shared/phone-api";
 import { reactive } from "vue";
 import { en, type Dict } from "./en";
 import { es, esServer } from "./es";
@@ -120,6 +120,11 @@ const NAME_KEYS: Record<string, keyof Dict> = {
 };
 const NUMBERED = new RegExp(`^(${PLACEHOLDER_NAMES.ally}|${PLACEHOLDER_NAMES.enemy}) (\\d{1,2})$`);
 /** A player's name, with the PC's stand-ins ("You", "Ally 2") translated. */
+/** A chat room's name, as the chat button and sheet show it. */
+export function chatTitle(kind: ChatRoomKind): string {
+  return kind === "champSelect" ? t("teamChat") : kind === "postGame" ? t("gameChat") : t("lobbyChat");
+}
+
 export function displayName(name: string): string {
   const key = NAME_KEYS[name];
   if (key) return t(key as "nameYou");

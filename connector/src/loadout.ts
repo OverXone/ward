@@ -10,6 +10,8 @@
  * - /lol-perks/v1/styles   rune paths (id, name, iconPath) and their rows of runes (slots), for the rune editor
  * - /lol-perks/v1/perks   every rune and shard: id, name, shortDesc, iconPath
  * - /lol-perks/v1/recommended-pages/champion/{id}/position/{pos}/map/{map}   League's suggested pages
+ * - /lol-game-data/assets/v1/items.json   every item: id, iconPath (icons for the end-of-game scoreboard)
+ * - /lol-game-data/assets/v1/profile-icons/{id}.jpg   a profile icon (lobby members), by its id
  *
  * Images are only ever fetched from paths the client itself listed for an id we validated, and only
  * under /lol-game-data/assets/, so this can't be used to read anything else from the client.
@@ -19,7 +21,7 @@ import type { LcuHttp } from "./lcu/http";
 import { SMITE_SPELL_ID, type RecommendedRunes, type RuneStyleOption, type SkinOption, type SpellOption } from "./shared/phone-api";
 import { PAGE_PERKS, type RunePerk, type RuneTree, type RuneTreeStyle } from "./shared/runes";
 
-export type ImageKind = "spell" | "skin" | "style" | "perk";
+export type ImageKind = "spell" | "skin" | "style" | "perk" | "item" | "profile";
 
 /** A recommended page, parsed: everything needed to write it into a rune page. */
 export interface RuneRecommendation {
@@ -46,7 +48,9 @@ interface RawRecommendation {
 const SPELLS_PATH = "/lol-game-data/assets/v1/summoner-spells.json";
 const CAROUSEL_PATH = "/lol-champ-select/v1/skin-carousel-skins";
 const ASSET_PATH = /^\/lol-game-data\/assets\/[A-Za-z0-9_\-/.]+\.(png|jpg|jpeg)$/i;
-const MAX_IMAGES = 200;
+const ITEMS_PATH = "/lol-game-data/assets/v1/items.json";
+/** A full end-of-game scoreboard alone is 70 items, 20 spells and 10 champions. */
+const MAX_IMAGES = 400;
 
 /** The subset of a /lol-perks/v1/styles entry we read. */
 interface RawStyle {
@@ -163,9 +167,11 @@ export class Loadout {
   private images = new Map<string, { type: string; body: Buffer }>();
   private styles: RuneStyleOption[] | null = null;
   private tree: RuneTree | null = null;
+  private itemsListed = false;
 
   attach(http: LcuHttp | null): void {
     this.http = http;
+    this.itemsListed = false;
     this.spells = null;
     this.styles = null;
     this.tree = null;
@@ -342,6 +348,19 @@ export class Loadout {
     }));
   }
 
+  /** Item icons from the client's item list (read once per connection). */
+  private async listItems(): Promise<void> {
+    const http = this.http;
+    if (this.itemsListed || !http) return;
+    const raw = await http.getOrNull<{ id?: unknown; iconPath?: unknown }[]>(ITEMS_PATH);
+    if (!Array.isArray(raw) || http !== this.http) return;
+    this.itemsListed = true;
+    for (const item of raw) {
+      const icon = isId(item?.id) ? assetPath(item.iconPath) : null;
+      if (icon) this.imagePaths.set(`item:${item.id as number}`, icon);
+    }
+  }
+
   /** Image bytes for a spell, skin, rune path or rune id we listed before, or null. */
   async image(kind: ImageKind, id: number): Promise<{ type: string; body: Buffer } | null> {
     if (!isId(id)) return null;
@@ -349,7 +368,10 @@ export class Loadout {
     let path = this.imagePaths.get(key);
     if (!path) {
       // Not listed yet (e.g. the phone asked for an icon before opening the list): list now.
-      if (kind === "spell") await this.availableSpells();
+      // Any spell, not just mine: the end-of-game scoreboard shows everyone's.
+      if (kind === "profile") this.imagePaths.set(key, `/lol-game-data/assets/v1/profile-icons/${id}.jpg`);
+      else if (kind === "spell") for (const s of (await this.allSpells()) ?? []) s.icon && this.imagePaths.set(`spell:${s.id}`, s.icon);
+      else if (kind === "item") await this.listItems();
       else if (kind === "skin") await this.availableSkins();
       else if (kind === "style") await this.runeStyles();
       else await this.runeTree();
