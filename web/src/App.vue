@@ -10,7 +10,7 @@ import QueueScreen from "./screens/QueueScreen.vue";
 import ReadyCheckScreen from "./screens/ReadyCheckScreen.vue";
 import StatusScreen from "./screens/StatusScreen.vue";
 import { t } from "./i18n";
-import { app, unpairPhone } from "./store";
+import { app, run, unpairPhone } from "./store";
 import { keepAwake } from "./wake";
 
 type View =
@@ -45,6 +45,7 @@ const view = computed<View>(() => {
     case "Reconnect":
       return { kind: "status", title: t("inGame"), sub: t("glhf"), emoji: "⚔️" };
     case "WaitingForStats":
+      return { kind: "status", title: t("gameOver"), sub: t("gameOverStats"), spinner: true };
     case "PreEndOfGame":
     case "EndOfGame":
       return { kind: "status", title: t("gameOver"), sub: t("gameOverSub"), emoji: "🏁" };
@@ -72,6 +73,18 @@ const reconnecting = computed(() => app.paired && app.state && app.socket !== "o
 const noLobby = computed(() => app.state?.lcu === "connected" && app.state.phase === "None");
 const choosingMode = ref(false);
 
+// League's end-of-game screens (honor vote, stats): "Play again" goes back to the lobby.
+const gameOver = computed(() => {
+  const phase = app.state?.lcu === "connected" ? app.state.phase : null;
+  return phase === "PreEndOfGame" || phase === "EndOfGame";
+});
+const playingAgain = ref(false);
+async function playAgain() {
+  playingAgain.value = true;
+  await run("lobby/play-again");
+  playingAgain.value = false;
+}
+
 // Offered on the calm status screens (not mid champ select), where a stray tap can't cost anything.
 async function unpair() {
   if (window.confirm(t("unpairConfirm"))) await unpairPhone();
@@ -87,6 +100,7 @@ async function unpair() {
   />
   <PairScreen v-if="view.kind === 'pair'" />
   <StatusScreen v-else-if="view.kind === 'status'" :title="view.title" :sub="view.sub" :spinner="view.spinner" :emoji="view.emoji">
+    <button v-if="gameOver" class="btn btn-accept open-lobby" type="button" :disabled="playingAgain" @click="playAgain">{{ t("playAgain") }}</button>
     <button v-if="noLobby" class="btn btn-accept open-lobby" type="button" @click="choosingMode = true">{{ t("chooseMode") }}</button>
     <button v-if="app.paired && !app.pairing" class="unpair" type="button" @click="unpair">{{ t("unpair") }}</button>
     <LanguagePicker />

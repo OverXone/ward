@@ -133,6 +133,7 @@ export type ActionName =
   | "lobby/invite"
   | "lobby/mode"
   | "lobby/roles"
+  | "lobby/play-again"
   | "chat/send"
   | "settings/auto-accept"
   | "settings/auto-lock"

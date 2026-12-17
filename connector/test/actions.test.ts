@@ -64,6 +64,26 @@ describe("queue", () => {
   });
 });
 
+describe("play again", () => {
+  it("goes back to the lobby only from the end-of-game screens", async () => {
+    for (const phase of ["PreEndOfGame", "EndOfGame"]) {
+      const lcu = fakeLcu({ "GET /lol-gameflow/v1/gameflow-phase": ok(phase), "POST /lol-lobby/v2/play-again": ok() });
+      await run("lobby/play-again", undefined, lcu.http);
+      expect(lcu.writes()).toEqual([{ method: "POST", path: "/lol-lobby/v2/play-again", body: undefined }]);
+    }
+    for (const phase of ["InProgress", "WaitingForStats", "Lobby", "None"]) {
+      const lcu = fakeLcu({ "GET /lol-gameflow/v1/gameflow-phase": ok(phase), "POST /lol-lobby/v2/play-again": ok() });
+      await expectError(run("lobby/play-again", undefined, lcu.http), 409, /isn't over/);
+      expect(lcu.writes()).toHaveLength(0);
+    }
+  });
+
+  it("takes no input", async () => {
+    const lcu = fakeLcu({ "GET /lol-gameflow/v1/gameflow-phase": ok("EndOfGame") });
+    await expectError(run("lobby/play-again", { queueId: 420 }, lcu.http), 400, /unexpected field/);
+  });
+});
+
 describe("champ select", () => {
   function csLcu(session: object, extra: Record<string, Route> = {}) {
     return fakeLcu({
