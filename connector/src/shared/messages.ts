@@ -10,16 +10,38 @@ const ROLE_WORDS: Record<string, string> = { TOP: "Top", JUNGLE: "Jungle", MIDDL
 const roleWord = (code: string) => ROLE_WORDS[code] ?? code;
 
 /** Where a friend is, as the phone shows it. */
-export type FriendStatus = "online" | "away" | "inQueue" | "inChampSelect" | "inGame" | "spectating" | "inLobby" | "invited";
+export type FriendStatus =
+  | "online"
+  | "away"
+  | "hosting"
+  | "inQueue"
+  | "inChampSelect"
+  | "inGame"
+  | "spectating"
+  | "mobile"
+  | "notInLeague"
+  | "otherRegion"
+  | "inLobby"
+  | "invited"
+  | "inviteHeld"
+  | "declined"
+  | "inviteFailed";
 export const FRIEND_STATUS_EN: Record<FriendStatus, string> = {
   online: "Online",
   away: "Away",
+  hosting: "In a lobby",
   inQueue: "In queue",
   inChampSelect: "In champ select",
   inGame: "In game",
   spectating: "Spectating",
+  mobile: "On mobile",
+  notInLeague: "League not open",
+  otherRegion: "Other region",
   inLobby: "In your lobby",
   invited: "Invited",
+  inviteHeld: "Invite on hold",
+  declined: "Declined your invite",
+  inviteFailed: "Invite failed",
 };
 
 export type MsgParams = Record<string, string | number>;
@@ -113,6 +135,8 @@ export const MESSAGES = {
   modeNotPickable: (p: { name: string; reason: string }): string => `${p.name}: ${reasonText(p.reason).toLowerCase()}`,
   cantJoinLobby: "League won't let you join that lobby right now",
   leaderInvites: "Only the party leader can invite to this lobby",
+  inviteFailed: (p: { name: string }) => `League couldn't send the invite to ${p.name}`,
+  inviteDeclined: (p: { name: string }) => `${p.name} declined the invite`,
   inviteUnsupported: "This League client can't send invitations from here. Use your PC.",
   leaderMode: "Only the party leader can change the mode",
   modeUnavailable: "That mode isn't available right now",

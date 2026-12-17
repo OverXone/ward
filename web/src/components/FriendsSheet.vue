@@ -6,7 +6,11 @@ import { displayName, friendStatus, t } from "../i18n";
 import { run } from "../store";
 import BottomSheet from "./BottomSheet.vue";
 
-/** Online League friends, each with an Invite button. Refreshes while open so "Invited" / "In your lobby" stay current. */
+/**
+ * Online League friends, each with an Invite button. Like the PC, friends League won't take an invite
+ * for (in game, League not open, on mobile, already invited) get a greyed-out button and the reason
+ * as their status. Refreshes while open so "Invited" / "Declined your invite" / "In your lobby" stay current.
+ */
 const emit = defineEmits<{ close: [] }>();
 
 const friends = ref<FriendOption[] | null>(null);
@@ -25,6 +29,10 @@ void load();
 const timer = window.setInterval(() => void load(), 4000);
 onBeforeUnmount(() => clearInterval(timer));
 
+const FREE = new Set<FriendOption["status"]>(["online", "hosting"]);
+const FAILED = new Set<FriendOption["status"]>(["declined", "inviteFailed"]);
+const statusClass = (f: FriendOption) => (FAILED.has(f.status) ? "failed" : f.canInvite && FREE.has(f.status) ? "" : "busy");
+
 async function invite(f: FriendOption) {
   if (busy.value) return;
   busy.value = f.handle;
@@ -42,9 +50,9 @@ async function invite(f: FriendOption) {
     <div v-for="f in friends ?? []" :key="f.handle" class="friend">
       <span class="text">
         <span class="name">{{ displayName(f.name) }}</span>
-        <span class="status" :class="{ busy: f.status !== 'online' }">{{ friendStatus(f.status) }}</span>
+        <span class="status" :class="statusClass(f)">{{ friendStatus(f.status) }}</span>
       </span>
-      <button v-if="f.canInvite" class="btn btn-accept invite" :disabled="!!busy" @click="invite(f)">
+      <button v-if="f.status !== 'inLobby'" class="btn invite" :class="f.canInvite ? 'btn-accept' : 'off'" :disabled="!f.canInvite || !!busy" @click="invite(f)">
         {{ busy === f.handle ? t("inviting") : t("invite") }}
       </button>
     </div>
@@ -81,12 +89,21 @@ async function invite(f: FriendOption) {
 .status.busy {
   color: var(--muted);
 }
+.status.failed {
+  color: var(--danger);
+}
 .invite {
   width: auto;
   flex: none;
   min-height: 44px;
   padding: 0 18px;
   font-size: 16px;
+}
+/* Greyed out like the PC's "Invite to Game" for friends who can't take an invite. */
+.invite.off {
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
 }
 .note {
   margin: 0;

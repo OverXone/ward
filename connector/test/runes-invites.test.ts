@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runAction, type ActionContext, type ActionName } from "../src/actions";
+import { inviteOutcome, runAction, type ActionContext, type ActionName } from "../src/actions";
 import { deriveFriends, type RawFriend } from "../src/friends";
 import { Handles } from "../src/handles";
 import type { LcuHttp } from "../src/lcu/http";
@@ -97,12 +97,86 @@ describe("friends to invite", () => {
     expect(list.map((f) => [f.name, f.status, f.canInvite])).toEqual([
       ["DuoPartner", "online", true],
       ["MidOrFeed", "away", true],
-      ["Grinder", "inGame", true],
-      ["AlreadyHere", "inLobby", false],
       ["Asked", "invited", false],
+      ["AlreadyHere", "inLobby", false],
+      ["Grinder", "inGame", false],
+      ["Bus", "mobile", false],
     ]);
     expect(h.resolve("friend", list[0]!.handle)).toBe(2001);
     expect(JSON.stringify(list)).not.toMatch(/2001|summonerId|puuid/);
+  });
+
+  it("greys out friends League won't take an invite for, like the PC, with the reason as status", () => {
+    const friend = (summonerId: number, gameName: string, extra: Partial<RawFriend>): RawFriend => ({
+      summonerId,
+      gameName,
+      availability: "chat",
+      product: "league_of_legends",
+      platformId: "EUW1",
+      ...extra,
+    });
+    const list = deriveFriends(
+      [
+        friend(1, "Queued", { availability: "dnd", lol: { gameStatus: "inQueue" } }),
+        friend(2, "Picking", { availability: "dnd", lol: { gameStatus: "championSelect" } }),
+        friend(3, "Watching", { lol: { gameStatus: "spectating" } }),
+        // Live client, 2026-12-17: listed as online with only the Riot Client open, and on mobile; both send `lol: {}`.
+        friend(4, "ClientOnly", { lol: {} }),
+        friend(5, "Phone", { availability: "mobile", lol: {} }),
+        friend(6, "Abroad", { platformId: "NA1", lol: { gameStatus: "outOfGame" } }),
+        friend(7, "Host", { lol: { gameStatus: "hosting_NORMAL" } }),
+        friend(8, "Free", { lol: { gameStatus: "outOfGame" } }),
+        friend(9, "NullLol", { lol: null }),
+      ],
+      null,
+      null,
+      new Handles(),
+      { platformId: "EUW1" },
+    );
+    expect(list.map((f) => [f.name, f.status, f.canInvite])).toEqual([
+      ["Free", "online", true],
+      ["Host", "hosting", true],
+      ["Queued", "inQueue", false],
+      ["Picking", "inChampSelect", false],
+      ["Watching", "spectating", false],
+      ["Abroad", "otherRegion", false],
+      ["ClientOnly", "notInLeague", false],
+      ["NullLol", "notInLeague", false],
+      ["Phone", "mobile", false],
+    ]);
+  });
+
+  it("follows what League did with the invitations I sent", () => {
+    const free = (summonerId: number, gameName: string, gameStatus = "outOfGame"): RawFriend => ({
+      summonerId,
+      gameName,
+      availability: "chat",
+      product: "league_of_legends",
+      lol: { gameStatus },
+    });
+    const list = deriveFriends(
+      [free(1, "Held"), free(2, "Refused"), free(3, "Broken"), free(4, "RefusedNowPlaying", "inGame"), free(5, "LeftAgain"), free(6, "AskedAgain")],
+      { members: [] },
+      [
+        // Live client, 2026-12-17: an invite League couldn't deliver yet sat at OnHold, then turned Pending.
+        { toSummonerId: 1, state: "OnHold" },
+        { toSummonerId: 2, state: "Declined" },
+        { toSummonerId: 3, state: "Error" },
+        { toSummonerId: 4, state: "Declined" },
+        { toSummonerId: 5, state: "Accepted" },
+        { toSummonerId: 6, state: "Declined" },
+        { toSummonerId: 6, state: "Pending" },
+      ],
+      new Handles(),
+    );
+    expect(list.map((f) => [f.name, f.status, f.canInvite])).toEqual([
+      ["LeftAgain", "online", true],
+      ["Refused", "declined", true],
+      ["Broken", "inviteFailed", true],
+      ["AskedAgain", "invited", false],
+      ["Held", "inviteHeld", false],
+      ["RefusedNowPlaying", "inGame", false],
+    ]);
   });
 });
 
@@ -243,17 +317,26 @@ describe("invitations", () => {
 });
 
 describe("lobby/invite", () => {
-  const setup = (phase = "Lobby", localMember: object = { isLeader: true, allowedInviteOthers: true }) => {
+  /** `settle` is the state League gives an invitation once sent (it answers the POST with 200 either way). */
+  const setup = (phase = "Lobby", localMember: object = { isLeader: true, allowedInviteOthers: true }, settle = "Pending") => {
     const handles = new Handles();
+    const sent: { toSummonerId?: unknown; toPuuid?: unknown; state: string }[] = [];
     const lcu = fakeLcu({
       "GET /lol-gameflow/v1/gameflow-phase": ok(phase),
       "GET /lol-lobby/v2/lobby": ok({ localMember, members: [{ summonerId: 1002 }, { summonerId: 2007 }] }),
-      "GET /lol-lobby/v2/lobby/invitations": ok([]),
+      "GET /lol-lobby/v2/lobby/invitations": () => ({ status: 200, json: sent }),
       "GET /lol-chat/v1/friends": ok(FRIENDS),
-      "POST /lol-lobby/v2/lobby/invitations": ok([]),
+      "POST /lol-lobby/v2/lobby/invitations": (body) => {
+        for (const i of body as { toSummonerId?: unknown; toPuuid?: unknown }[]) {
+          const old = sent.find((x) => (i.toSummonerId && x.toSummonerId === i.toSummonerId) || (i.toPuuid && x.toPuuid === i.toPuuid));
+          if (old) old.state = settle;
+          else sent.push({ ...i, state: settle });
+        }
+        return { status: 200, json: sent };
+      },
     });
     const handleOf = (id: number) => handles.handle("friend", id);
-    return { lcu, ctx: ctxFor(lcu.http, handles), handleOf };
+    return { lcu, ctx: ctxFor(lcu.http, handles), handleOf, sent };
   };
 
   it("invites an online friend by their summoner id", async () => {
@@ -285,6 +368,41 @@ describe("lobby/invite", () => {
     await expectError(act("lobby/invite", { friend: "AAAAAAAAAAAA" }, s.ctx), 409);
     await expectError(act("lobby/invite", { friend: 2001 }, s.ctx), 400);
     expect(s.lcu.writes()).toHaveLength(0);
+  });
+
+  it("refuses friends League won't take an invite for, saying why", async () => {
+    const s = setup();
+    await expectError(act("lobby/invite", { friend: s.handleOf(2003) }, s.ctx), 409, /Grinder: in game/);
+    await expectError(act("lobby/invite", { friend: s.handleOf(2006) }, s.ctx), 409, /Bus: on mobile/);
+    expect(s.lcu.writes()).toHaveLength(0);
+  });
+
+  it("reports an invite League accepted and then marked failed or declined, instead of quietly dropping it", async () => {
+    const failed = setup("Lobby", undefined, "Error");
+    const err = await act("lobby/invite", { friend: failed.handleOf(2001) }, failed.ctx).catch((e) => e);
+    await expectError(Promise.reject(err), 502, /League couldn't send the invite to DuoPartner/);
+    expect(err.msg).toEqual({ code: "inviteFailed", params: { name: "DuoPartner" } });
+    const declined = setup("Lobby", undefined, "Declined");
+    await expectError(act("lobby/invite", { friend: declined.handleOf(2001) }, declined.ctx), 409, /DuoPartner declined the invite/);
+    // OnHold is League holding it until they can take it: not an error, and the list shows "Invite on hold".
+    const held = setup("Lobby", undefined, "OnHold");
+    await act("lobby/invite", { friend: held.handleOf(2001) }, held.ctx);
+    expect(deriveFriends(FRIENDS, null, held.sent, new Handles()).find((f) => f.name === "DuoPartner")).toMatchObject({ status: "inviteHeld", canInvite: false });
+  });
+
+  it("can invite again after a refusal, without taking the old refusal for a new one", async () => {
+    const s = setup();
+    s.sent.push({ toSummonerId: 2001, state: "Declined" });
+    await act("lobby/invite", { friend: s.handleOf(2001) }, s.ctx);
+    expect(s.sent).toEqual([{ toSummonerId: 2001, state: "Pending" }]);
+    // League still showing the old refusal right after the POST: wait for the new state, don't report it.
+    const states = ["Declined", "Declined", "Pending"];
+    const slow = fakeLcu({ "GET /lol-lobby/v2/lobby/invitations": () => ({ status: 200, json: [{ toSummonerId: 2001, state: states.shift() ?? "Pending" }] }) });
+    expect(await inviteOutcome(slow.http, [2001], "Declined", 5, 0)).toBe("Pending");
+    const stuck = fakeLcu({ "GET /lol-lobby/v2/lobby/invitations": ok([{ toSummonerId: 2001, state: "Declined" }]) });
+    expect(await inviteOutcome(stuck.http, [2001], "Declined", 3, 0)).toBeNull();
+    const requested = fakeLcu({ "GET /lol-lobby/v2/lobby/invitations": ok([{ toSummonerId: 2001, state: "Requested" }]) });
+    expect(await inviteOutcome(requested.http, [2001], null, 3, 0)).toBeNull();
   });
 
   it("needs a lobby where I'm allowed to invite", async () => {

@@ -94,12 +94,19 @@ export const groupName = (g: QueueOption["group"]) => (GROUP_KEYS[g] ? t(GROUP_K
 const STATUS_KEYS: Record<FriendStatus, keyof Dict> = {
   online: "statusOnline",
   away: "statusAway",
+  hosting: "statusHosting",
   inQueue: "statusInQueue",
   inChampSelect: "statusInChampSelect",
   inGame: "statusInGame",
   spectating: "statusSpectating",
+  mobile: "statusMobile",
+  notInLeague: "statusNotInLeague",
+  otherRegion: "statusOtherRegion",
   inLobby: "statusInLobby",
   invited: "statusInvited",
+  inviteHeld: "statusInviteHeld",
+  declined: "statusDeclined",
+  inviteFailed: "statusInviteFailed",
 };
 export const friendStatus = (s: FriendStatus) => (STATUS_KEYS[s] ? t(STATUS_KEYS[s] as "statusOnline") : s);
 

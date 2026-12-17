@@ -209,7 +209,11 @@ const FRIENDS = [
   { summonerId: 2003, gameName: "RankedGrinder", availability: "dnd", product: "league_of_legends", lol: { gameStatus: "inGame" } },
   { summonerId: 2004, gameName: "ValorantMain", availability: "chat", product: "valorant", lol: null },
   { summonerId: 2005, gameName: "Sleepy", availability: "offline", product: "league_of_legends", lol: null },
-  { summonerId: 2006, gameName: "OnTheBus", availability: "mobile", product: "league_of_legends", lol: null },
+  { summonerId: 2006, gameName: "OnTheBus", availability: "mobile", product: "league_of_legends", lol: {} },
+  // Only the Riot Client open: listed as online, but League sends `lol: {}` (live client, 2026-12-17).
+  { summonerId: 2007, gameName: "ClientOnly", availability: "chat", product: "league_of_legends", lol: {} },
+  // In their own lobby: can be invited, and declines (so the phone's "Declined your invite" shows).
+  { summonerId: 2008, gameName: "PartyHost", availability: "chat", product: "league_of_legends", lol: { gameStatus: "hosting_NORMAL" } },
 ].map((f) => ({ ...f, name: f.gameName, puuid: `0000mock-0000-0000-0000-00000000${f.summonerId}`, pid: `${f.summonerId}@mock.pvp.net`, note: "" }));
 const INVITATIONS = "/lol-lobby/v2/received-invitations";
 let invitations: { invitationId: string; state: string; canAcceptInvitation: boolean; fromSummonerId: number; fromSummonerName: string; gameConfig: { queueId: number; gameMode: string } }[] = [];
@@ -1311,8 +1315,19 @@ async function handle(req: any, res: any): Promise<void> {
     const invitees = Array.isArray(body) ? body.map((x: any) => FRIENDS.find((f) => f.summonerId === x?.toSummonerId || f.puuid === x?.toPuuid)) : [];
     if (!invitees.length || invitees.some((f) => !f)) return lcuError(res, 400, "INVALID_INVITEE");
     for (const id of invitees.map((f) => f!.summonerId)) {
-      sentInvites.push({ toSummonerId: id, state: "Pending" });
+      // League keeps one entry per invitee and reuses it when you invite again.
+      const entry = sentInvites.find((x) => x.toSummonerId === id);
+      if (entry) entry.state = "Pending";
+      else sentInvites.push({ toSummonerId: id, state: "Pending" });
       const name = FRIENDS.find((f) => f.summonerId === id)!.gameName;
+      if (id === 2008) {
+        say(`invited ${name}; they decline in 2 s`);
+        later(2000, () => {
+          const sent = sentInvites.find((x) => x.toSummonerId === id && x.state === "Pending");
+          if (sent) sent.state = "Declined";
+        });
+        continue;
+      }
       say(`invited ${name}; they join in 3 s`);
       later(3000, () => {
         const sent = sentInvites.find((x) => x.toSummonerId === id && x.state === "Pending");
