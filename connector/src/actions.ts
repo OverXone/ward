@@ -309,44 +309,24 @@ const HONOR_BALLOT = "/lol-honor-v2/v1/ballot";
 export const HONOR_TYPE = "HEART";
 
 /**
- * The client lists two ways to honor (API list, 2026-12-17): POST /lol-honor-v2/v1/honor-player
- * { summonerId, puuid, honorType, gameId }, and POST /lol-honor/v1/honor { recipientPuuid, honorType },
- * whose shape is the one the ballot lists honors in. Which one League's own window uses isn't known, so
- * the first is tried, then the second, and the honor only counts once the ballot lists it (it does
- * within a few seconds of a vote on the PC, live 2026-12-17).
+ * Honors through POST /lol-honor/v1/honor { recipientPuuid, honorType }, the shape the ballot lists
+ * honors in. The client also lists POST /lol-honor-v2/v1/honor-player, but on the live client
+ * (2026-12-17) it answered 200, recorded nothing and closed the vote at once, so it is never called.
+ * The honor only counts once the ballot lists it.
  */
-async function sendHonor(http: LcuHttp, ballot: RawBallot, target: { puuid?: unknown; summonerId?: unknown }): Promise<void> {
+async function sendHonor(http: LcuHttp, target: { puuid?: unknown }): Promise<void> {
   const puuid = target.puuid as string;
-  const listed = async () => {
-    for (let i = 0; i < 4; i++) {
-      if (i) await new Promise((r) => setTimeout(r, 300));
-      const now = await http.getOrNull<RawBallot>(HONOR_BALLOT);
-      if ((now?.honoredPlayers ?? []).some((h) => samePuuid(h?.recipientPuuid, puuid))) return true;
-    }
-    return false;
-  };
-  const attempts: [string, Record<string, unknown>][] = [
-    [
-      "/lol-honor-v2/v1/honor-player",
-      { puuid, honorType: HONOR_TYPE, ...(typeof ballot.gameId === "number" ? { gameId: ballot.gameId } : {}), ...(typeof target.summonerId === "number" ? { summonerId: target.summonerId } : {}) },
-    ],
-    ["/lol-honor/v1/honor", { recipientPuuid: puuid, honorType: HONOR_TYPE }],
-  ];
-  let lastError: unknown = null;
-  for (const [path, body] of attempts) {
-    try {
-      const status = await call(http, "POST", path, body);
-      if (status !== 404 && (await listed())) {
-        log.info(`Honored a player (${path})`);
-        return;
-      }
-      log.info(`Honor: POST ${path} answered ${status}, but the ballot doesn't list the honor`);
-    } catch (e) {
-      lastError = e;
-      log.info(`Honor: POST ${path} was refused (${(e as Error).message})`);
+  const path = "/lol-honor/v1/honor";
+  const status = await call(http, "POST", path, { recipientPuuid: puuid, honorType: HONOR_TYPE });
+  for (let i = 0; i < 4 && status !== 404; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 300));
+    const now = await http.getOrNull<RawBallot>(HONOR_BALLOT);
+    if ((now?.honoredPlayers ?? []).some((h) => samePuuid(h?.recipientPuuid, puuid))) {
+      log.info("Honored a player");
+      return;
     }
   }
-  if (lastError instanceof ActionError) throw lastError;
+  log.info(`Honor: POST ${path} answered ${status}, but the ballot doesn't list the honor`);
   throw new ActionError(502, "honorNotTaken");
 }
 
@@ -578,7 +558,7 @@ const ACTIONS = {
       if (honorsLeft(ballot) <= 0) throw new ActionError(409, "noHonorsLeft");
       const target = honorablePlayers(ballot).find((p) => samePuuid(p.puuid, puuid));
       if (!target) throw new ActionError(409, "cantHonorPlayer");
-      await sendHonor(http, ballot!, target);
+      await sendHonor(http, target);
     },
   },
   "queue/start": {

@@ -1135,9 +1135,14 @@ async function handle(req: any, res: any): Promise<void> {
   if (m === "GET" && p.startsWith("/lol-game-data/assets/ASSETS/Items/Icons2D/")) {
     return void res.writeHead(200, { "Content-Type": "image/png" }).end(savedAsset(p) ?? jpgLike(p.length));
   }
-  if (m === "POST" && (p === "/lol-honor-v2/v1/honor-player" || p === "/lol-honor/v1/honor")) {
+  if (m === "POST" && p === "/lol-honor-v2/v1/honor-player") {
+    // Live client, 2026-12-17: answered 200, recorded nothing and closed the vote.
+    if (state[URIS.phase] === "PreEndOfGame") set(URIS.phase, "EndOfGame");
+    return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify("OK"));
+  }
+  if (m === "POST" && p === "/lol-honor/v1/honor") {
     const ballot = state[URIS.ballot] as any;
-    const puuid = body?.puuid ?? body?.recipientPuuid;
+    const puuid = body?.recipientPuuid;
     if (!ballot || state[URIS.phase] !== "PreEndOfGame") return lcuError(res, 400, "HONOR_NOT_AVAILABLE");
     if (ballot.honoredPlayers.length >= ballot.votePool.votes) return lcuError(res, 400, "NO_VOTES_LEFT");
     if (!ballot.eligibleAllies.concat(ballot.eligibleOpponents).some((x: any) => x.puuid === puuid)) return lcuError(res, 400, "INELIGIBLE_PLAYER");

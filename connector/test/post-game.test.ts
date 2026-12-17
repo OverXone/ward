@@ -197,32 +197,21 @@ describe("honor action", () => {
   }
   const run = (body: unknown, http: LcuHttp, handles: Handles) => runAction("honor/player", body, { http, handles });
 
-  it("honors a player through League's honor-player endpoint", async () => {
+  it("honors a player through League's /lol-honor/v1/honor", async () => {
     const handles = new Handles();
     const target = handles.handle("player", "puuid-6");
     const lcu = honorLcu("PreEndOfGame", {
-      "POST /lol-honor-v2/v1/honor-player": (body) => (lcu.record((body as { puuid: string }).puuid), { status: 200, json: "OK" }),
-    });
-    await run({ player: target }, lcu.http, handles);
-    expect(lcu.writes()).toEqual([{ method: "POST", path: "/lol-honor-v2/v1/honor-player", body: { puuid: "puuid-6", honorType: "HEART", gameId: GAME, summonerId: 5006 } }]);
-  });
-
-  it("tries League's other honor endpoint when the first doesn't take", async () => {
-    const handles = new Handles();
-    const target = handles.handle("player", "puuid-0");
-    const lcu = honorLcu("PreEndOfGame", {
-      "POST /lol-honor-v2/v1/honor-player": ok("OK"),
       "POST /lol-honor/v1/honor": (body) => (lcu.record((body as { recipientPuuid: string }).recipientPuuid), { status: 204 }),
     });
     await run({ player: target }, lcu.http, handles);
-    expect(lcu.writes().map((w) => w.path)).toEqual(["/lol-honor-v2/v1/honor-player", "/lol-honor/v1/honor"]);
-    expect(lcu.writes()[1]!.body).toEqual({ recipientPuuid: "puuid-0", honorType: "HEART" });
+    expect(lcu.writes()).toEqual([{ method: "POST", path: "/lol-honor/v1/honor", body: { recipientPuuid: "puuid-6", honorType: "HEART" } }]);
   });
 
-  it("says so when League takes neither", async () => {
+  it("says so when League doesn't take it, and never calls honor-player (it closes the vote)", async () => {
     const handles = new Handles();
-    const lcu = honorLcu("PreEndOfGame", { "POST /lol-honor-v2/v1/honor-player": ok("OK") });
+    const lcu = honorLcu("PreEndOfGame", { "POST /lol-honor/v1/honor": ok("OK"), "POST /lol-honor-v2/v1/honor-player": ok("OK") });
     await expectError(run({ player: handles.handle("player", "puuid-0") }, lcu.http, handles), 502, /didn't take the honor/);
+    expect(lcu.writes().map((w) => w.path)).toEqual(["/lol-honor/v1/honor"]);
   });
 
   it("refuses outside the vote, without votes, for someone honored already, and for unknown handles", async () => {
