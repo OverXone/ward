@@ -179,6 +179,7 @@ export interface RawLobbyMember {
   isBot?: unknown;
   gameName?: unknown;
   summonerName?: unknown;
+  summonerIconId?: unknown;
 }
 
 /** The lobby's members, read from League's raw list. Who's who is matched by summoner id or puuid. */
@@ -209,6 +210,7 @@ function memberView(lobby: RawLobby, m: RawLobbyMember, handles: Handles | undef
     name,
     isMe,
     isLeader: m.isLeader === true,
+    iconId: isId(m.summonerIconId) ? m.summonerIconId : 0,
   };
 }
 

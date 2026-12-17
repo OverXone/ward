@@ -473,7 +473,7 @@ function publishLobby(queueId: number): void {
       secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED",
     },
     gameConfig: { queueId, gameMode: q?.gameMode ?? "CLASSIC", showPositionSelector: !!q?.showPositionSelector, showQuickPlaySlotSelection: !!q?.showQuickPlaySlotSelection },
-    members: lobbyMembers.map((m) => ({ ...m, isLeader: m.summonerId === leaderId })),
+    members: lobbyMembers.map((m) => ({ ...m, isLeader: m.summonerId === leaderId, summonerIconId: 4000 + (m.summonerId % 900) })),
     multiUserChatId: lobbyChat,
     multiUserChatPassword: "secret-chat-pw",
   });

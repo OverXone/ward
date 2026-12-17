@@ -100,6 +100,7 @@ export const en = {
   prepicks: "Pre-picks",
   party: "Party",
   partyShort: "Manage",
+  manageParty: "Manage party",
   partyLeader: "Leader",
   partyLeaderHint: "Tap a player to make them leader or remove them.",
   makeLeader: "Make leader",

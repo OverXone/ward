@@ -6,6 +6,7 @@ import ChatButton from "../components/ChatButton.vue";
 import FriendsSheet from "../components/FriendsSheet.vue";
 import ModeSheet from "../components/ModeSheet.vue";
 import PartySheet from "../components/PartySheet.vue";
+import PartyStrip from "../components/PartyStrip.vue";
 import PrepickSheet from "../components/PrepickSheet.vue";
 import RolePicker from "../components/RolePicker.vue";
 import RunesButton from "../components/RunesButton.vue";
@@ -18,6 +19,8 @@ const inviting = ref(false);
 const choosingMode = ref(false);
 const prepicking = ref(false);
 const showingParty = ref(false);
+// The party strip's open slots invite friends, so the button is only needed when it has none.
+const stripInvites = computed(() => !!props.lobby?.members.length && props.lobby.members.length < 5);
 
 const rolesMissing = computed(() => {
   const l = props.lobby;
@@ -60,7 +63,8 @@ async function startQueue() {
         <span class="change">{{ t("changeModeShort") }}</span>
       </button>
       <h1 v-else class="title">{{ lobby?.queueName ?? t("lobby") }}</h1>
-      <button v-if="lobby" class="party" @click="showingParty = true">
+      <PartyStrip v-if="lobby?.members.length" :lobby="lobby" @manage="showingParty = true" @invite="inviting = true" />
+      <button v-else-if="lobby" class="party" @click="showingParty = true">
         <span class="sub">{{ t("playersInParty", { n: lobby.memberCount }) }}</span>
         <span class="change">{{ t("partyShort") }}</span>
       </button>
@@ -70,7 +74,7 @@ async function startQueue() {
     <ChatButton />
     <AutoAcceptToggle />
     <div class="tools">
-      <button v-if="lobby?.canInvite" class="btn btn-ghost invite" @click="inviting = true">{{ t("inviteFriends") }}</button>
+      <button v-if="lobby?.canInvite && !stripInvites" class="btn btn-ghost invite" @click="inviting = true">{{ t("inviteFriends") }}</button>
       <button class="btn btn-ghost invite" @click="prepicking = true">{{ t("prepicks") }}</button>
     </div>
     <div v-if="runes" class="tools">

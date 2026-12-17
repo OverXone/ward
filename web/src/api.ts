@@ -212,7 +212,7 @@ function runQueued<T>(job: () => Promise<T>): Promise<T> {
   });
 }
 
-export type ImageKind = "champion" | "spell" | "skin" | "style" | "perk" | "item";
+export type ImageKind = "champion" | "spell" | "skin" | "style" | "perk" | "item" | "profile";
 const IMAGE_PATHS: Record<ImageKind, (id: number) => string> = {
   champion: (id) => `/api/champions/${id}/icon`,
   spell: (id) => `/api/spells/${id}/image`,
@@ -220,6 +220,7 @@ const IMAGE_PATHS: Record<ImageKind, (id: number) => string> = {
   style: (id) => `/api/styles/${id}/image`,
   perk: (id) => `/api/perks/${id}/image`,
   item: (id) => `/api/items/${id}/image`,
+  profile: (id) => `/api/profiles/${id}/image`,
 };
 
 export function iconUrl(id: number, kind: ImageKind = "champion"): Promise<string | null> {

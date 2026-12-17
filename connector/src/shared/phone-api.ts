@@ -40,6 +40,8 @@ export interface LobbyMemberView {
   name: string;
   isMe: boolean;
   isLeader: boolean;
+  /** Their profile icon id (0 when League doesn't say), for /api/profiles/{id}/image. */
+  iconId: number;
 }
 
 export interface LobbyView {

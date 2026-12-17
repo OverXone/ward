@@ -118,6 +118,7 @@ export const es: Dict = {
   prepicks: "Preselecciones",
   party: "Grupo",
   partyShort: "Gestionar",
+  manageParty: "Gestionar grupo",
   partyLeader: "Líder",
   partyLeaderHint: "Toca a un jugador para hacerlo líder o expulsarlo.",
   makeLeader: "Hacer líder",

@@ -11,6 +11,7 @@
  * - /lol-perks/v1/perks   every rune and shard: id, name, shortDesc, iconPath
  * - /lol-perks/v1/recommended-pages/champion/{id}/position/{pos}/map/{map}   League's suggested pages
  * - /lol-game-data/assets/v1/items.json   every item: id, iconPath (icons for the end-of-game scoreboard)
+ * - /lol-game-data/assets/v1/profile-icons/{id}.jpg   a profile icon (lobby members), by its id
  *
  * Images are only ever fetched from paths the client itself listed for an id we validated, and only
  * under /lol-game-data/assets/, so this can't be used to read anything else from the client.
@@ -20,7 +21,7 @@ import type { LcuHttp } from "./lcu/http";
 import { SMITE_SPELL_ID, type RecommendedRunes, type RuneStyleOption, type SkinOption, type SpellOption } from "./shared/phone-api";
 import { PAGE_PERKS, type RunePerk, type RuneTree, type RuneTreeStyle } from "./shared/runes";
 
-export type ImageKind = "spell" | "skin" | "style" | "perk" | "item";
+export type ImageKind = "spell" | "skin" | "style" | "perk" | "item" | "profile";
 
 /** A recommended page, parsed: everything needed to write it into a rune page. */
 export interface RuneRecommendation {
@@ -368,7 +369,8 @@ export class Loadout {
     if (!path) {
       // Not listed yet (e.g. the phone asked for an icon before opening the list): list now.
       // Any spell, not just mine: the end-of-game scoreboard shows everyone's.
-      if (kind === "spell") for (const s of (await this.allSpells()) ?? []) s.icon && this.imagePaths.set(`spell:${s.id}`, s.icon);
+      if (kind === "profile") this.imagePaths.set(key, `/lol-game-data/assets/v1/profile-icons/${id}.jpg`);
+      else if (kind === "spell") for (const s of (await this.allSpells()) ?? []) s.icon && this.imagePaths.set(`spell:${s.id}`, s.icon);
       else if (kind === "item") await this.listItems();
       else if (kind === "skin") await this.availableSkins();
       else if (kind === "style") await this.runeStyles();
