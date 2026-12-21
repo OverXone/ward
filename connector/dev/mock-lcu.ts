@@ -460,14 +460,16 @@ const FRIEND_ROLES: [string, string][] = [["BOTTOM", "UTILITY"], ["TOP", "FILL"]
 let lobbyMembers: { summonerId: number; puuid: string }[] = [];
 /** Who leads the party (1002 = me). Handing over the lead (promote) changes it. */
 let leaderId = 1002;
+/** Champion slots of a Quickplay lobby, empty as a live client gave them (2026-12-21). */
+let mySlots = ["JUNGLE", "BOTTOM"].map((positionPreference) => ({ championId: 0, perks: "", positionPreference, skinId: 0, spell1: 0, spell2: 0 }));
 const currentQueue = () => ((state[URIS.lobby] as any)?.gameConfig?.queueId as number) ?? 420;
 function publishLobby(queueId: number): void {
   const leader = leaderId === 1002;
   const q = QUEUE_LIST.find((x) => x.id === queueId);
   const rolesDone = !q?.showPositionSelector || (myRoles[0] !== "UNSELECTED" && (myRoles[0] === "FILL" || myRoles[1] !== "UNSELECTED"));
   set(URIS.lobby, {
-    // Quickplay needs champion slots, which this mock never sets: like a real client, it won't start then.
-    canStartActivity: rolesDone && !q?.showQuickPlaySlotSelection,
+    // Quickplay needs both champion slots: like a real client, it won't start before.
+    canStartActivity: rolesDone && (!q?.showQuickPlaySlotSelection || mySlots.every((s) => s.championId > 0)),
     localMember: {
       isLeader: leader,
       allowedInviteOthers: leader,
@@ -477,6 +479,7 @@ function publishLobby(queueId: number): void {
       summonerId: 1002,
       firstPositionPreference: q?.showPositionSelector ? myRoles[0] : "UNSELECTED",
       secondPositionPreference: q?.showPositionSelector ? myRoles[1] : "UNSELECTED",
+      playerSlots: q?.showQuickPlaySlotSelection ? mySlots : [],
     },
     gameConfig: { queueId, gameMode: q?.gameMode ?? "CLASSIC", showPositionSelector: !!q?.showPositionSelector, showQuickPlaySlotSelection: !!q?.showQuickPlaySlotSelection },
     members: lobbyMembers.map((m) => ({
@@ -1063,7 +1066,6 @@ async function handle(req: any, res: any): Promise<void> {
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(region));
   }
   if (m === "GET" && p === "/lol-champ-select/v1/all-grid-champions") {
-    if (!session) return lcuError(res, 404, "No champ select");
     const grid = CHAMPIONS.map((c) => ({ id: c.id, name: c.name, owned: OWNED.has(c.id), rented: false, freeToPlay: false, freeToPlayForQueue: false, disabled: false }));
     return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(grid));
   }
@@ -1218,6 +1220,20 @@ async function handle(req: any, res: any): Promise<void> {
 
   // --- runes ---
   const json = (status: number, value: unknown) => void res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  if (p === "/lol-lobby/v1/lobby/members/localMember/player-slots") {
+    const lobby = state[URIS.lobby] as any;
+    if (!lobby) return lcuError(res, 404, "No lobby");
+    if (m === "GET") return json(200, mySlots);
+    if (m === "PUT") {
+      if (!Array.isArray(body) || body.length !== mySlots.length || body.some((s) => s.championId && !OWNED.has(s.championId))) return lcuError(res, 400, "INVALID_PLAYER_SLOTS");
+      mySlots = body;
+      publishLobby(lobby.gameConfig.queueId);
+      say(`slots ${mySlots.map((s) => `${s.championId} ${s.positionPreference}`).join(" / ")}`);
+      return void res.writeHead(201).end();
+    }
+  }
+  if (m === "GET" && /^\/lol-perks\/v1\/quick-play-selections\/champion\/\d+\/position\/[A-Z]+$/.test(p))
+    return json(200, JSON.stringify({ perkIds: [8112, 8139, 8140, 8106, 8345, 8347, 5005, 5008, 5001], perkStyle: 8100, perkSubStyle: 8300 }));
   if (m === "GET" && p === "/lol-perks/v1/pages") return json(200, pages);
   if (m === "GET" && p === "/lol-perks/v1/currentpage") {
     const cur = pages.find((x) => x.current);

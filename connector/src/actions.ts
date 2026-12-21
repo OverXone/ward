@@ -16,7 +16,7 @@ import type { RuneRecommendation } from "./loadout";
 import { listQueues } from "./queues";
 import { honorablePlayers, honorsLeft, samePuuid, type RawBallot } from "./post-game";
 import { english, type Msg, type MsgCode, type MsgParams } from "./shared/messages";
-import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SwapKind } from "./shared/phone-api";
+import { PICKABLE_ROLES, SMITE_SPELL_ID, SWAP_KINDS, type Role, type SlotRole, type SwapKind } from "./shared/phone-api";
 import { PAGE_PERKS, pageProblem, RUNE_PAGE_NAME_MAX, type RunePageDraft, type RuneTree } from "./shared/runes";
 import {
   bannedChampions,
@@ -31,7 +31,8 @@ import {
   type LcuSession,
 } from "./state/champ-select";
 import { log } from "./log";
-import { benchAllowed } from "./ownership";
+import { benchAllowed, readPlayableChampions } from "./ownership";
+import { baseSkin, hasRunes, isSlotRole, SLOTS_PATH, slotView, suggestedRunes, type RawSlot } from "./slots";
 import { canChangeMode, canKick, championIds, isMyMember, lobbyMembers, URI, type RawLobby } from "./state/store";
 
 /**
@@ -71,6 +72,7 @@ export interface ActionContext {
     selectableSkinIds(): Promise<Set<number> | null>;
     recommendations?(): Promise<{ championId: number; list: RuneRecommendation[] } | null>;
     runeTree?(): Promise<RuneTree | null>;
+    slotSpells?(mode: unknown): Promise<readonly { id: number }[] | null>;
   };
   /** Champions I can play (owned, rented, free), or null when not known. See ownership.ts. */
   playable?: () => ReadonlySet<number> | null;
@@ -409,6 +411,16 @@ function rolesFrom(input: Input): [Role, Role] {
   if (second !== "UNSELECTED" && !ok(second)) throw new ActionError(400, { text: `second must be one of ${PICKABLE_ROLES.join(", ")} or UNSELECTED` });
   if (second === first) throw new ActionError(400, "rolesSame");
   return [first, second];
+}
+
+/** A champion slot from the phone. Junglers have to take Smite and nobody else can, like in League. */
+function slotFrom(input: Input): { slot: number; championId: number; role: SlotRole; spells: [number, number] } {
+  const { slot, role } = input;
+  if (typeof slot !== "number" || !Number.isInteger(slot) || slot < 0 || slot > 3) throw new ActionError(400, { text: "slot must be 0 to 3" });
+  if (!isSlotRole(role)) throw new ActionError(400, { text: "role must be one of League's five roles" });
+  const spells = spellsFrom(input);
+  if (spells.includes(SMITE_SPELL_ID) !== (role === "JUNGLE")) throw new ActionError(400, role === "JUNGLE" ? "smiteRequired" : "spellUnavailable");
+  return { slot, championId: positiveInt(input, "championId"), role, spells };
 }
 
 const memberCount = (lobby: RawLobby | null) => (Array.isArray(lobby?.members) ? lobby.members.length : 0);
@@ -861,6 +873,45 @@ const ACTIONS = {
       if (!lobby?.gameConfig?.showPositionSelector) throw new ActionError(409, "noRoles");
       const status = await call(http, "PUT", ROLE_PATH, { firstPreference, secondPreference });
       if (status === 404) throw new ActionError(502, "rolesUnsupported");
+    },
+  },
+  "lobby/slot": {
+    keys: ["slot", "championId", "role", "spell1Id", "spell2Id"],
+    validate: (input) => void slotFrom(input),
+    async run(input, http, ctx) {
+      const { slot, championId, role, spells } = slotFrom(input);
+      if ((await getPhase(http)) !== "Lobby") throw new ActionError(409, "openLobbyFirst");
+      const lobby = await http.getOrNull<RawLobby>(URI.lobby);
+      if (!lobby?.gameConfig?.showQuickPlaySlotSelection) throw new ActionError(409, "noSlots");
+
+      const [playable, available] = await Promise.all([readPlayableChampions(http), ctx.loadout?.slotSpells?.(lobby.gameConfig.gameMode)]);
+      if (playable && !playable.ids.has(championId)) throw new ActionError(409, "slotChampionNotOwned");
+      if (!available?.length) throw new ActionError(503, "spellsUnreadable");
+      if (!spells.every((id) => available.some((s) => s.id === id))) throw new ActionError(400, "spellUnavailable");
+
+      const slots = await http.getOrNull<RawSlot[]>(SLOTS_PATH);
+      const before = Array.isArray(slots) ? slots[slot] : undefined;
+      if (!Array.isArray(slots) || !before) throw new ActionError(502, "slotsUnsupported");
+      const was = slotView(before);
+      const same = was.championId === championId;
+      // Runes set on the PC for this champion and role stay; otherwise League's own suggestion.
+      const perks = same && was.role === role && hasRunes(before.perks) ? before.perks : await suggestedRunes(http, championId, role);
+      if (!perks) throw new ActionError(502, "slotNoRunes");
+      const next = {
+        ...before,
+        championId,
+        positionPreference: role,
+        spell1: spells[0],
+        spell2: spells[1],
+        perks,
+        skinId: same && Number.isInteger(before.skinId) ? before.skinId : baseSkin(championId),
+      };
+      const status = await call(http, "PUT", SLOTS_PATH, slots.map((s, i) => (i === slot ? next : s)));
+      if (status === 404) throw new ActionError(502, "slotsUnsupported");
+      // League can answer "fine" and keep the old slot: look before saying it worked.
+      const saved = await http.getOrNull<RawSlot[]>(SLOTS_PATH);
+      const now = Array.isArray(saved) ? slotView(saved[slot]) : null;
+      if (now && (now.championId !== championId || now.role !== role)) throw new ActionError(502, "slotNotTaken");
     },
   },
   "chat/send": {

@@ -93,6 +93,71 @@ describe("deriveLobby roles and mode", () => {
   });
 });
 
+describe("champion slots (Quickplay, Swiftplay)", () => {
+  const PATH = "/lol-lobby/v1/lobby/members/localMember/player-slots";
+  const runes = (first: number) => JSON.stringify({ perkIds: [first, 8139, 8140, 8106, 8345, 8347, 5005, 5008, 5001], perkStyle: 8100, perkSubStyle: 8300 });
+  const empty = (positionPreference: string) => ({ championId: 0, perks: "", positionPreference, skinId: 0, spell1: 0, spell2: 0 });
+  const body = { slot: 0, championId: 103, role: "MIDDLE", spell1Id: 4, spell2Id: 14 };
+  const loadout = { availableSpells: async () => null, selectableSkinIds: async () => null, slotSpells: async () => [4, 11, 14].map((id) => ({ id })) };
+
+  function setup(slots: object[] = [empty("JUNGLE"), empty("BOTTOM")], extra: Record<string, Route> = {}) {
+    const s = { slots };
+    const lcu = fakeLcu({
+      "GET /lol-gameflow/v1/gameflow-phase": ok("Lobby"),
+      "GET /lol-lobby/v2/lobby": ok({ gameConfig: { queueId: 480, gameMode: "SWIFTPLAY", showQuickPlaySlotSelection: true } }),
+      "GET /lol-champ-select/v1/all-grid-champions": ok([{ id: 103, owned: true }, { id: 64, freeToPlay: true, owned: false }, { id: 1, owned: false }]),
+      [`GET ${PATH}`]: () => ({ status: 200, json: s.slots }),
+      [`PUT ${PATH}`]: (b) => ((s.slots = b as object[]), { status: 201 }),
+      "GET /lol-perks/v1/quick-play-selections/champion/103/position/MIDDLE": ok(runes(8112)),
+      "GET /lol-perks/v1/quick-play-selections/champion/64/position/JUNGLE": ok(runes(8010)),
+      ...extra,
+    });
+    return { s, lcu, go: (b: object = body) => runAction("lobby/slot", b, { http: lcu.http, loadout }) };
+  }
+
+  it("shows two slots, filled or not, and none in other modes", () => {
+    const lobby = (playerSlots: unknown, on = true) => deriveLobby({ gameConfig: { showQuickPlaySlotSelection: on }, localMember: { playerSlots } }, null)?.slots;
+    const none = { championId: 0, role: null, spells: [0, 0] };
+    expect(lobby([])).toEqual([none, none]);
+    expect(lobby([{ ...empty("MIDDLE"), championId: 103, spell1: 4, spell2: 14 }])).toEqual([{ championId: 103, role: "MIDDLE", spells: [4, 14] }, none]);
+    expect(lobby([], false)).toEqual([]);
+  });
+
+  it("fills one slot with League's suggested runes and leaves the other alone", async () => {
+    const other = { championId: 64, perks: runes(1), positionPreference: "JUNGLE", skinId: 64005, spell1: 4, spell2: 11 };
+    const { s, go } = setup([empty("JUNGLE"), other]);
+    await go();
+    expect(s.slots).toEqual([{ championId: 103, perks: runes(8112), positionPreference: "MIDDLE", skinId: 103000, spell1: 4, spell2: 14 }, other]);
+  });
+
+  it("keeps the runes and skin set on the PC when only the spells change", async () => {
+    const mine = { championId: 103, perks: runes(9), positionPreference: "MIDDLE", skinId: 103015, spell1: 4, spell2: 11 };
+    const { s, go } = setup([mine, empty("BOTTOM")]);
+    await go();
+    expect(s.slots[0]).toEqual({ ...mine, spell2: 14 });
+  });
+
+  it("refuses what can't work, without writing anything", async () => {
+    const { lcu, go } = setup();
+    await expectError(go({ ...body, championId: 1 }), 409, /can't play/);
+    await expectError(go({ ...body, role: "JUNGLE" }), 400, /Smite/);
+    await expectError(go({ ...body, spell2Id: 11 }), 400, /spell/);
+    await expectError(go({ ...body, spell2Id: 99 }), 400, /spell/);
+    await expectError(go({ ...body, role: "FILL" }), 400);
+    await expectError(go({ ...body, slot: 2 }), 502);
+    await expectError(go({ ...body, championId: 64 }), 502, /no runes/); // no suggestion for 64 mid
+    const flex = setup(undefined, { "GET /lol-lobby/v2/lobby": ok({ gameConfig: { queueId: 440 } }) });
+    await expectError(flex.go(), 409, /doesn't need/);
+    const queue = setup(undefined, { "GET /lol-gameflow/v1/gameflow-phase": ok("Matchmaking") });
+    await expectError(queue.go(), 409);
+    for (const x of [lcu, flex.lcu, queue.lcu]) expect(x.writes()).toEqual([]);
+  });
+
+  it("says so when League answers fine but keeps the old slot", async () => {
+    await expectError(setup(undefined, { [`PUT ${PATH}`]: ok() }).go(), 502, /didn't take/);
+  });
+});
+
 describe("deriveLobby party issues", () => {
   const flex = (firsts: string[], mine: string, codes: string[] = []) => {
     const issue = deriveLobby(

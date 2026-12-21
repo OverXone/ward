@@ -11,6 +11,7 @@ import type {
   RecommendedRunes,
   RuneStyleOption,
   SkinOption,
+  SlotOptions,
   SpellOption,
 } from "@shared/phone-api";
 import type { RuneTree } from "@shared/runes";
@@ -137,6 +138,7 @@ export type ActionName =
   | "lobby/promote"
   | "lobby/mode"
   | "lobby/roles"
+  | "lobby/slot"
   | "lobby/play-again"
   | "honor/player"
   | "chat/send"
@@ -162,6 +164,7 @@ async function getJson<T>(path: string): Promise<T> {
 
 export const fetchChampions = () => getJson<ChampionSummary[]>("/api/champions");
 export const fetchSpells = () => getJson<SpellOption[]>("/api/spells");
+export const fetchSlotOptions = () => getJson<SlotOptions>("/api/slots/options");
 export const fetchSkins = () => getJson<SkinOption[]>("/api/skins");
 
 let styles: Promise<RuneStyleOption[]> | null = null;

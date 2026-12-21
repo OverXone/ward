@@ -43,6 +43,7 @@ export const lobby = (extra: Partial<LobbyView> = {}): LobbyView => ({
   showRoles: true,
   roles: ["TOP", "JUNGLE"],
   needsSlots: false,
+  slots: [],
   partyIssue: null,
   partyIssueStops: false,
   ...extra,

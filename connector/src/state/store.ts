@@ -15,6 +15,7 @@ import { Chat, CHAT_CONVERSATIONS, chatRoomFor, type ChatMember, type ChatRoom }
 import type { AutoLockView, InvitationView, LcuStatus, LobbyMemberView, LobbyView, PenaltyKind, PenaltyView, PhoneState, Prepicks, QueueView, ReadyCheckView, Role, RunesView } from "../shared/phone-api";
 import { emptyPrepicks } from "../prepicks";
 import { readPlayableChampions } from "../ownership";
+import { slotViews } from "../slots";
 import { deriveChampSelect, describeMode, type LcuSession } from "./champ-select";
 import { LiveGameWatch, type LiveGameOptions } from "../live-game";
 import { derivePostGame, gameIdOf, postGameChatMembers, type RawBallot, type RawEog, type RawMastery } from "../post-game";
@@ -64,8 +65,9 @@ export interface RawLobby {
     allowedChangeActivity?: boolean;
     firstPositionPreference?: unknown;
     secondPositionPreference?: unknown;
+    playerSlots?: unknown;
   };
-  gameConfig?: { queueId?: number; showPositionSelector?: boolean; showQuickPlaySlotSelection?: boolean };
+  gameConfig?: { queueId?: number; gameMode?: unknown; showPositionSelector?: boolean; showQuickPlaySlotSelection?: boolean };
   members?: unknown[];
   multiUserChatId?: unknown;
   /** Party problems that stop the queue. League still says canStartActivity: true with these. */
@@ -244,6 +246,7 @@ export function deriveLobby(
     showRoles: !!lobby.gameConfig?.showPositionSelector,
     roles: [roleOf(lobby.localMember?.firstPositionPreference), roleOf(lobby.localMember?.secondPositionPreference)],
     needsSlots: !!lobby.gameConfig?.showQuickPlaySlotSelection,
+    slots: lobby.gameConfig?.showQuickPlaySlotSelection ? slotViews(lobby.localMember?.playerSlots) : [],
     partyIssue: partyIssue(lobby),
     partyIssueStops: partyIssueStops(lobby),
   };

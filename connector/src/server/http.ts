@@ -10,7 +10,8 @@ import { listFriends } from "../friends";
 import { listQueues } from "../queues";
 import type { ImageKind, Loadout } from "../loadout";
 import type { LcuHttp } from "../lcu/http";
-import type { Store } from "../state/store";
+import { readPlayableChampions } from "../ownership";
+import { URI, type RawLobby, type Store } from "../state/store";
 import type { StaticFiles } from "./assets";
 import { addSecret, log } from "../log";
 import { bearerToken, type FailureLimiter, type Pairing } from "./auth";
@@ -190,6 +191,12 @@ export function createRequestHandler(deps: ServerDeps) {
       if (path === "/api/spells") {
         const list = await deps.loadout.availableSpells();
         return list ? sendJson(res, 200, list) : sendError(res, 503, "lcuNotConnected");
+      }
+      if (path === "/api/slots/options") {
+        const http = deps.getLcu();
+        const lobby = http ? await http.getOrNull<RawLobby>(URI.lobby) : null;
+        const [playable, spells] = http ? await Promise.all([readPlayableChampions(http), deps.loadout.slotSpells(lobby?.gameConfig?.gameMode)]) : [null, null];
+        return spells ? sendJson(res, 200, { champions: playable ? [...playable.ids] : null, spells }) : sendError(res, 503, "spellsUnreadable");
       }
       if (path === "/api/skins") {
         const list = await deps.loadout.availableSkins();

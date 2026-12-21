@@ -88,6 +88,32 @@ describe("lobby", () => {
   });
 });
 
+describe("champion slots", () => {
+  const none = { championId: 0, role: null, spells: [0, 0] as [number, number] };
+  const spells = [["Flash", 4], ["Smite", 11], ["Ignite", 14], ["Teleport", 12]].map(([name, id]) => ({ name: name as string, id: id as number }));
+
+  it("fills a slot with champion, role and fitting spells, then saves it", async () => {
+    vi.spyOn(api, "fetchSlotOptions").mockResolvedValue({ champions: [2], spells });
+    const screen = mount(LobbyScreen, { lobby: lobby({ showRoles: false, needsSlots: true, slots: [none, none], canStartActivity: false }), runes: null });
+    expect(screen.text()).toContain("Choose your two champions first.");
+    screen.button("Second choice").click();
+    await settle();
+    expect(screen.button("Save").disabled).toBe(true);
+    screen.button("Jungle").click();
+    await settle();
+    screen.button(/^\s*\+?\s*Choose a champion\s*$/).click();
+    await settle();
+    expect(screen.el.querySelector(".sheet")!.textContent).not.toContain(championName(1)); // not mine to play
+    screen.button(championName(2)).click();
+    await settle();
+    screen.button("Save").click();
+    await settle();
+    expect(calls).toEqual([["lobby/slot", { slot: 1, championId: 2, role: "JUNGLE", spell1Id: 4, spell2Id: 11 }]]);
+    expect(screen.el.querySelector(".sheet")).toBeNull();
+    screen.unmount();
+  });
+});
+
 describe("champ select", () => {
   it("hovers what I tap and locks in the champion it shows", async () => {
     vi.spyOn(alerts, "myTurnAlert").mockImplementation(() => {});

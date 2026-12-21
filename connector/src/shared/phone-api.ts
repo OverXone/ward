@@ -64,8 +64,10 @@ export interface LobbyView {
   showRoles: boolean;
   /** My first and second role. */
   roles: [Role, Role];
-  /** This mode needs champion and role slots (Quickplay, Swiftplay), which only the PC sets. */
+  /** This mode needs champion and role slots (Quickplay, Swiftplay). */
   needsSlots: boolean;
+  /** My champion slots in such a mode, in order of preference; [] in other modes. */
+  slots: LobbySlot[];
   /**
    * Why League won't (or may not) start the queue for this party even though it says it can
    * (canStartActivity stays true): e.g. two players with the same first role. Null when there's no
@@ -74,6 +76,27 @@ export interface LobbyView {
   partyIssue: Msg | null;
   /** That problem is known to stop the queue. If not, it's a hint and I may still try. */
   partyIssueStops: boolean;
+}
+
+/** Roles a champion slot can have (League's codes). */
+export const SLOT_ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
+export type SlotRole = (typeof SLOT_ROLES)[number];
+
+/** One champion slot of a Quickplay or Swiftplay lobby. */
+export interface LobbySlot {
+  /** 0 = not chosen yet. */
+  championId: number;
+  role: SlotRole | null;
+  /** 0 = not set. */
+  spells: [number, number];
+}
+
+/** What can go into a champion slot (GET /api/slots/options). */
+export interface SlotOptions {
+  /** Champions I can play, or null when League doesn't say (then League decides). */
+  champions: number[] | null;
+  /** Spells for this mode. Smite is only for junglers, who have to take it. */
+  spells: SpellOption[];
 }
 
 /** A game mode I could switch my lobby to (GET /api/queues). */
