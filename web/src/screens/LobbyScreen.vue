@@ -50,13 +50,16 @@ const penalty = computed(() => {
 
 const blocker = computed(() => {
   if (!props.lobby) return t("loadingLobby");
-  if (props.lobby.partyIssue) return tMsg(props.lobby.partyIssue);
+  if (props.lobby.partyIssue && props.lobby.partyIssueStops) return tMsg(props.lobby.partyIssue);
   if (!props.lobby.isLeader) return rolesMissing.value ? t("pickRolesLeaderStarts") : t("onlyLeaderStarts");
   if (props.lobby.canStartActivity) return null;
   if (rolesMissing.value) return t("pickRolesFirst");
   if (props.lobby.needsSlots) return t("needsSlots");
   return t("cantStartYet");
 });
+
+// A party problem that may not matter in this mode: said, but I can still try.
+const hint = computed(() => (!blocker.value && props.lobby?.partyIssue ? tMsg(props.lobby.partyIssue) : null));
 
 async function startQueue() {
   busy.value = true;
@@ -103,7 +106,7 @@ async function startQueue() {
     <div class="grow"></div>
     <AutoAcceptToggle bare />
     <div class="actions">
-      <p v-if="blocker" class="blocker">{{ blocker }}</p>
+      <p v-if="blocker ?? hint" class="blocker">{{ blocker ?? hint }}</p>
       <button class="btn btn-accept btn-huge find" :disabled="!!blocker || busy" @click="startQueue">{{ t("findMatch") }}</button>
     </div>
     <FriendsSheet v-if="inviting" @close="inviting = false" />

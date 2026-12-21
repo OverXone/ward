@@ -112,7 +112,8 @@ async function choose(id: number) {
 
 async function lock() {
   busy.value = true;
-  await run("champ-select/lock");
+  // Says which champion, so one hovered on the PC in this moment isn't locked in instead.
+  await run("champ-select/lock", { championId: serverSelected.value });
   busy.value = false;
 }
 

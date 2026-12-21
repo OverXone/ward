@@ -1,3 +1,8 @@
+<script lang="ts">
+/** Invitations this page already sounded for (the cards come and go with the invitations). */
+const announced = new Set<string>();
+</script>
+
 <script setup lang="ts">
 import type { InvitationView } from "@shared/phone-api";
 import { computed, ref, watch } from "vue";
@@ -15,9 +20,12 @@ const busy = ref<string | null>(null);
 
 watch(
   () => props.invitations.map((i) => i.handle),
-  (now, before) => {
-    if (now.some((h) => !before?.includes(h))) invitationAlert();
+  (now) => {
+    const fresh = now.filter((h) => !announced.has(h));
+    for (const h of fresh) announced.add(h);
+    if (fresh.length) invitationAlert();
   },
+  { immediate: true }, // the cards appear together with the first invitation
 );
 
 async function respond(inv: InvitationView, verb: "accept" | "decline") {

@@ -7,16 +7,17 @@ import type {
   ApiError,
   ChampionSummary,
   FriendOption,
-  PhoneState,
   QueueOption,
   RecommendedRunes,
   RuneStyleOption,
-  ServerMessage,
   SkinOption,
   SpellOption,
 } from "@shared/phone-api";
 import type { RuneTree } from "@shared/runes";
 import { t, tMsg } from "./i18n";
+import { connectSocket as openStateSocket, type SocketHandlers } from "./socket";
+
+export type { SocketStatus } from "./socket";
 
 // The key this phone got when it paired. The PC remembers it, so it keeps working after Ward restarts.
 const TOKEN_KEY = "ward.key";
@@ -247,75 +248,5 @@ export function iconUrl(id: number, kind: ImageKind = "champion"): Promise<strin
 
 // ---------- state websocket ----------
 
-export type SocketStatus = "connecting" | "open" | "closed";
-
-export interface SocketHandlers {
-  onState(state: PhoneState): void;
-  onStatus(status: SocketStatus): void;
-  onUnauthorized(): void;
-}
-
-export function connectSocket(h: SocketHandlers): { reconnectNow(): void; close(): void } {
-  let ws: WebSocket | null = null;
-  let retry: number | undefined;
-  let delay = 500;
-  let stopped = false;
-
-  const open = () => {
-    if (stopped || !token) return;
-    clearTimeout(retry);
-    h.onStatus("connecting");
-    const socket = new WebSocket(`ws://${location.host}/ws`);
-    ws = socket;
-    socket.onopen = () => socket.send(JSON.stringify({ type: "auth", token }));
-    socket.onmessage = (ev) => {
-      let msg: ServerMessage;
-      try {
-        msg = JSON.parse(String(ev.data)) as ServerMessage;
-      } catch {
-        return;
-      }
-      if (msg.type === "state") {
-        delay = 500;
-        h.onStatus("open");
-        h.onState(msg.state);
-      }
-    };
-    socket.onclose = (ev) => {
-      if (ws !== socket) return;
-      ws = null;
-      h.onStatus("closed");
-      if (ev.code === 4003) {
-        h.onUnauthorized();
-        return;
-      }
-      if (stopped) return;
-      retry = window.setTimeout(open, delay);
-      delay = Math.min(delay * 2, 5000);
-    };
-  };
-
-  // Phones suspend background tabs; reconnect right away when we come back.
-  const onVisible = () => {
-    if (document.visibilityState === "visible" && (!ws || ws.readyState > WebSocket.OPEN)) {
-      delay = 500;
-      open();
-    }
-  };
-  document.addEventListener("visibilitychange", onVisible);
-
-  open();
-  return {
-    reconnectNow() {
-      delay = 500;
-      ws?.close();
-      if (!ws) open();
-    },
-    close() {
-      stopped = true;
-      document.removeEventListener("visibilitychange", onVisible);
-      clearTimeout(retry);
-      ws?.close();
-    },
-  };
-}
+/** Opens the state websocket with this phone's key (see socket.ts). */
+export const connectSocket = (h: SocketHandlers) => openStateSocket(() => token, h);

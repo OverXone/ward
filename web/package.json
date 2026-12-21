@@ -5,14 +5,17 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
+    "test": "vitest run",
     "build": "vue-tsc --noEmit && vite build",
     "watch": "vite build --watch",
     "icons": "node scripts/gen-icons.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.10",
+    "happy-dom": "^21.0.4",
     "typescript": "^6.0.3",
     "vite": "^8.3.8",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   },
   "dependencies": {
