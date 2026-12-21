@@ -11,8 +11,6 @@
  * shows the running Ward's window (instance.ts). Run from source, Ward is a plain console program.
  */
 
-import { rmSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import * as sea from "node:sea";
@@ -28,28 +26,20 @@ import { LcuManager } from "./lcu/manager";
 import { Loadout } from "./loadout";
 import { addSecret, log, setLogSink } from "./log";
 import { WATCHED_URIS, Store } from "./state/store";
+import { HostKeeper } from "./server/address";
 import { staticFiles } from "./server/assets";
 import { FailureLimiter, formatCode, Pairing } from "./server/auth";
 import { defaultDataDir, Devices, type Phone } from "./server/devices";
 import { createHttpServer, expectedHost } from "./server/http";
-import { isPrivateIPv4, lanCandidates } from "./server/net";
+import { lanCandidates } from "./server/net";
 import { attachPhoneSocket } from "./server/phone-ws";
 import { Prepicker } from "./prepicks";
 import { Tray } from "./tray";
-import {
-  checkForUpdate,
-  cleanUpAfterUpdate,
-  downloadUpdate,
-  JUST_UPDATED_ENV,
-  startInBackground,
-  swapInPlace,
-  type UpdateManifest,
-} from "./update";
+import { cleanUpAfterUpdate, JUST_UPDATED_ENV, startInBackground } from "./update";
+import { Updater, type Out } from "./updater";
 import { VERSION } from "./version";
 
 const DEFAULT_PORT = 47800;
-const RELEASES_URL = "https://github.com/OverXone/ward/releases/latest";
-const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 /** After a phone pairs, the window waits this long (so the "paired" line can be read), then hides. */
 const HIDE_AFTER_PAIRING_MS = 2500;
 /** When a remembered phone connects while the window Ward opened at start is up, it hides after this. */
@@ -92,11 +82,6 @@ function exitWithError(message: string): void {
   onFatal(message);
 }
 
-/** Somewhere to print: this console, or one Ward window. */
-interface Out {
-  plain(text: string, raw?: boolean): void;
-}
-
 /** This console, or (in the background Ward) every open window. */
 const everyone: Out = { plain: (text, raw) => log.plain(text, raw) };
 
@@ -124,50 +109,6 @@ async function printPairing(out: Out, base: string, ticket: string, code: string
   out.plain("  (the QR code works once; the code works once, for 5 minutes. Press Enter for new ones)");
 }
 
-const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
-
-/**
- * Downloads `manifest`'s exe and puts it in place of this one, then calls `stop` and `restart`.
- * Returns false (with Ward.exe untouched) if anything before the swap fails; the caller carries on
- * with the current version.
- */
-async function installUpdate(
-  manifest: UpdateManifest,
-  stop: () => void,
-  restart: (version: string) => boolean,
-): Promise<boolean> {
-  const exe = process.execPath;
-  const next = `${exe}.new`;
-  log.plain(`  Downloading Ward ${manifest.version} (${mb(manifest.size)})...`);
-  const tty = process.stdout.isTTY;
-  try {
-    await downloadUpdate({
-      manifest,
-      dest: next,
-      current: VERSION,
-      onProgress: (p) => tty && process.stdout.write(`\r  ${p}%`),
-    });
-    if (tty) process.stdout.write("\n");
-  } catch (e) {
-    if (tty) process.stdout.write("\n");
-    log.plain(`  The update didn't download (${(e as Error).message}). Carrying on with ${VERSION}.`);
-    return false;
-  }
-  try {
-    swapInPlace(exe, next);
-  } catch (e) {
-    rmSync(next, { force: true });
-    log.plain(`  Couldn't replace ${path.basename(exe)} (${(e as Error).message}).`);
-    log.plain(`  Carrying on with ${VERSION}. To update, download Ward ${manifest.version} from ${RELEASES_URL}`);
-    return false;
-  }
-  stop();
-  if (restart(manifest.version)) return true;
-  // Only when an argument can't be passed through cmd.exe safely (it contains " % or ^).
-  exitWithError(`Updated to Ward ${manifest.version}. Start ${path.basename(exe)} again (with the same options).`);
-  return true;
-}
-
 interface ServerOptions {
   host?: string;
   port: number;
@@ -181,9 +122,10 @@ interface ServerHooks {
   onPaired(): void;
   /** A paired phone connected (its Ward page opened, or it reconnected by itself). */
   onPhoneOnline(): void;
-  onUpdateAvailable(version: string): void;
-  /** After an update was put in place: start the new Ward (and exit). False if it can't. */
-  restart(version: string): boolean;
+  /** "update" typed in the window. */
+  update(out: Out): void;
+  /** This PC doesn't have the address the server was started on (anymore). */
+  onAddressLost(): void;
   quit(): void;
 }
 
@@ -194,8 +136,9 @@ interface WardServer {
   banner(out: Out): Promise<void>;
   /** A line typed in the window. */
   command(line: string, out: Out): void;
-  update(out: Out): Promise<void>;
   stop(): void;
+  /** League's current phase, null while it isn't known. */
+  phase(): string | null;
   /** For the Ward app window: a fresh QR link and pairing code (the old ones stop working). */
   newPairing(): { url: string; base: string; code: string };
   phones(): readonly Phone[];
@@ -205,27 +148,17 @@ interface WardServer {
   startLeague(): void;
 }
 
-/** The phone server and the League connection. Prints through `log` (console or windows). */
-function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
-  const devices = new Devices({ file: path.join(defaultDataDir(), "phones.json") });
-  const previousAddress = devices.previousAddress;
-  const candidates = lanCandidates();
-  let host = opts.host;
-  if (host) {
-    if (!isPrivateIPv4(host)) fatal(`--host ${host} is not a private LAN address (10.x, 172.16-31.x, 192.168.x).`);
-    const local = Object.values(os.networkInterfaces()).flat().some((i) => i?.address === host);
-    if (!local) fatal(`--host ${host} is not an address of this PC.`);
-  } else {
-    // Prefer last run's address when this PC still has it, so remembered phones keep working
-    // even if Windows lists the network adapters in a different order.
-    const lastIp = previousAddress?.split(":")[0];
-    host = candidates.find((c) => c.address === lastIp)?.address ?? candidates[0]?.address;
-    if (!host) fatal("No private LAN (Wi-Fi/Ethernet) IPv4 address found. Is this PC connected to your home network?");
-  }
-  const lanHost = host as string;
-  const others = candidates.map((c) => `${c.address} (${c.name})`).filter((s) => !s.startsWith(lanHost + " "));
+const phonesFile = () => path.join(defaultDataDir(), "phones.json");
 
-  const pairing = new Pairing();
+/** The phone server (on this PC's address `lanHost`) and the League connection. Prints through `log` (console or windows). */
+function startServer(opts: ServerOptions, lanHost: string, hooks: ServerHooks): WardServer {
+  const devices = new Devices({ file: phonesFile() });
+  const previousAddress = devices.previousAddress;
+  const others = lanCandidates().map((c) => `${c.address} (${c.name})`).filter((s) => !s.startsWith(lanHost + " "));
+
+  const pairing = new Pairing({
+    onBurned: () => log.warn("Too many wrong pairing codes, so the code stopped working. Click New QR code (or press Enter) for a new one."),
+  });
   const base = `http://${lanHost}:${opts.port}`;
   const newTicket = () => {
     const t = pairing.issueTicket();
@@ -303,19 +236,24 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     file: path.join(defaultDataDir(), "prepicks.json"),
     store,
     hover: (championId) => runAction("champ-select/hover", { championId }, actionContext()),
-    lock: () => runAction("champ-select/lock", undefined, actionContext()),
+    lock: (championId) => runAction("champ-select/lock", { championId }, actionContext()),
   });
 
   // Right after an update the previous Ward may still be letting go of the port.
   let portRetries = process.env[JUST_UPDATED_ENV] ? 10 : 0;
+  let stopped = false;
   server.on("error", (e: NodeJS.ErrnoException) => {
+    if (stopped) return;
     if (e.code === "EADDRINUSE" && portRetries-- > 0) {
-      setTimeout(() => server.listen(opts.port, lanHost), 500);
+      setTimeout(() => stopped || server.listen(opts.port, lanHost), 500);
       return;
+    }
+    if (e.code === "EADDRNOTAVAIL") {
+      log.warn(`Can't listen on ${lanHost}: this PC's network changed.`);
+      return hooks.onAddressLost();
     }
     manager.stop();
     if (e.code === "EADDRINUSE") exitWithError(`Port ${opts.port} is already in use. Is Ward already running? (or use --port)`);
-    else if (e.code === "EADDRNOTAVAIL") exitWithError(`Can't listen on ${lanHost}. Did the network change? Try again or use --host.`);
     else exitWithError(`Server error: ${e.message}`);
   });
 
@@ -361,51 +299,19 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
   };
 
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
     autoAccept.close();
     prepicker.close();
     phoneSocket.close();
     manager.stop();
     server.close();
-  };
-
-  // While running: look for a new release now and then, and say so once.
-  let available: UpdateManifest | null = null;
-  let updating = false;
-  const checkNow = async (): Promise<void> => {
-    const result = await checkForUpdate({ current: VERSION });
-    if (result.kind !== "update" || result.manifest.version === available?.version) return;
-    available = result.manifest;
-    log.plain(
-      `\n  Ward ${available.version} is available. Type "update" to install it and restart (phones reconnect by themselves).\n`,
-    );
-    hooks.onUpdateAvailable(available.version);
-  };
-  if (opts.updates) setInterval(() => void checkNow(), UPDATE_CHECK_EVERY_MS).unref();
-
-  const update = async (out: Out): Promise<void> => {
-    if (!sea.isSea()) return out.plain("\n  Updating only works in Ward.exe. From source, use git pull.\n");
-    if (updating) return;
-    updating = true;
-    try {
-      if (!available) {
-        out.plain("");
-        const result = await checkForUpdate({ current: VERSION });
-        if (result.kind === "error") return out.plain(`  Couldn't check for updates (${result.message}).\n`);
-        if (result.kind === "current") return out.plain(`  Ward ${VERSION} is the latest version.\n`);
-        available = result.manifest;
-      }
-      log.plain("");
-      await installUpdate(available, stop, hooks.restart);
-      log.plain("");
-    } finally {
-      updating = false;
-    }
+    server.closeAllConnections(); // phones keep theirs open, which would hold the port
   };
 
   const command = (line: string, out: Out): void => {
     const cmd = line.trim().toLowerCase();
-    if (updating) return;
-    if (cmd === "update") return void update(out);
+    if (cmd === "update") return hooks.update(out);
     if (cmd === "quit" || cmd === "exit") return hooks.quit();
     if (cmd === "phones") {
       out.plain("");
@@ -440,8 +346,8 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
     listening,
     banner,
     command,
-    update,
     stop,
+    phase: () => store.state.phase,
     newPairing,
     phones: () => devices.list(),
     notes,
@@ -449,28 +355,60 @@ function startServer(opts: ServerOptions, hooks: ServerHooks): WardServer {
   };
 }
 
+/** Runs `start` once this PC has a network address to listen on, and again whenever that changes. */
+function keepServer(opts: ServerOptions, on: { start(host: string): void; stop(): void; onWaiting(problem: string): void }): HostKeeper {
+  let last = new Devices({ file: phonesFile() }).previousAddress?.split(":")[0] ?? null;
+  return new HostKeeper({
+    wanted: opts.host,
+    last: () => last,
+    start: (host) => {
+      last = host;
+      on.start(host);
+    },
+    stop: on.stop,
+    onWaiting: on.onWaiting,
+    onNever: exitWithError,
+  });
+}
+
 /** One plain console program: Ward run from source (npm run dev). */
 function runInConsole(opts: ServerOptions): void {
   let rl: readline.Interface | null = null;
+  let server: WardServer | null = null;
   const shutdown = () => {
     log.info("Shutting down.");
     rl?.close();
-    server.stop();
+    keeper.end();
+    server?.stop();
     process.exit(0);
   };
-  const server = startServer(opts, {
+  const hooks: ServerHooks = {
     footer: 'Keep this window open while you play. Type "phones" to list phones, Ctrl+C to quit.',
     onPaired: () => {},
     onPhoneOnline: () => {},
-    onUpdateAvailable: () => {},
-    restart: () => false, // run from source, Ward never updates itself
+    update: (out) => out.plain("\n  Updating only works in Ward.exe. From source, use git pull.\n"),
+    onAddressLost: () => keeper.lost(),
     quit: shutdown,
+  };
+  const keeper = keepServer(opts, {
+    onWaiting: (problem) => log.warn(`${problem} Waiting for it...`),
+    start: (host) => {
+      const s = (server = startServer(opts, host, hooks));
+      void s.listening.then(() => s.banner(everyone));
+    },
+    stop: () => {
+      server?.stop();
+      server = null;
+    },
   });
-  void server.listening.then(() => server.banner(everyone));
   if (process.stdin.isTTY) {
     rl = readline.createInterface({ input: process.stdin });
-    rl.on("line", (line) => server.command(line, everyone));
+    rl.on("line", (line) => {
+      if (server) server.command(line, everyone);
+      else if (/^\s*(quit|exit)\s*$/i.test(line)) shutdown();
+    });
   }
+  keeper.begin();
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
@@ -532,11 +470,16 @@ async function runApp(opts: ServerOptions): Promise<void> {
   tray.title(`Ward ${VERSION}`);
   setLogSink((text) => tray.log(text.split("\n").map((l) => l.trim()).join("\n")));
 
+  // Everything the tray and window can ask for is set up before anything that takes time or can
+  // fail (the network, the update check), so Ward can always be opened and quit.
+  let server: WardServer | null = null;
   let leaving = false;
   let dying = false;
   const shutdown = () => {
     if (leaving) return;
     leaving = true;
+    updater.end();
+    keeper.end();
     server?.stop();
     tray.dispose();
     control.close();
@@ -558,21 +501,32 @@ async function runApp(opts: ServerOptions): Promise<void> {
     return true;
   };
 
-  tray.show();
   /** The window is up because Ward started (not because the user opened it), and nothing hid it yet. */
   let shownAtStart = true;
   let connectHide: NodeJS.Timeout | null = null;
-  if (process.env[JUST_UPDATED_ENV]) log.info(`Ward updated to ${VERSION}.`);
-  else if (opts.updates) {
-    log.info("Checking for updates...");
-    const result = await checkForUpdate({ current: VERSION });
-    if (result.kind === "error") log.info(`Couldn't check for updates (${result.message}).`);
-    else if (result.kind === "update" && (await installUpdate(result.manifest, () => {}, restart))) return;
-  }
+  let toldAboutTray = false;
 
-  let server: WardServer | null = null;
+  const updater = new Updater({
+    current: VERSION,
+    exe,
+    phase: () => server?.phase() ?? null,
+    onAvailable: (version) => {
+      tray.setUpdate(version);
+      tray.notify(`Ward ${version} is available`, "Open Ward and click Update, or right-click the Ward icon.");
+    },
+    stop: () => {
+      keeper.end();
+      server?.stop();
+    },
+    restart,
+    onCantRestart: exitWithError,
+  });
+
   const sendPairing = async () => {
-    if (!server) return;
+    if (!server) {
+      if (!tray.hasWindow && !dying) tray.notify("Ward isn't ready yet", "It's waiting for this PC's network. Phones can connect once it's up.");
+      return;
+    }
     const p = server.newPairing();
     if (!tray.hasWindow) {
       // No Ward window (the helper was blocked, e.g. by antivirus): give the code in a notification.
@@ -599,8 +553,7 @@ async function runApp(opts: ServerOptions): Promise<void> {
     tray.notify("Ward is running in the tray", text);
   };
 
-  let toldAboutTray = false;
-  server = startServer(opts, {
+  const hooks: ServerHooks = {
     footer: "",
     onPaired: () => {
       sendPhones();
@@ -622,18 +575,33 @@ async function runApp(opts: ServerOptions): Promise<void> {
         hideToTray("Your phone is connected. Click the Ward icon to open the window again.");
       }, HIDE_AFTER_CONNECT_MS);
     },
-    onUpdateAvailable: (version) => {
-      tray.setUpdate(version);
-      tray.notify(`Ward ${version} is available`, "Open Ward and click Update, or right-click the Ward icon.");
-    },
-    restart,
+    update: (out) => void updater.now(out),
+    onAddressLost: () => keeper.lost(),
     quit: shutdown,
-  });
-  void server.listening.then(async () => {
-    await sendPairing();
-    sendPhones();
-    for (const note of server?.notes() ?? []) log.info(note);
-    server?.startLeague();
+  };
+  let listenedOn: string | null = null;
+  const keeper = keepServer(opts, {
+    onWaiting: (problem) => {
+      log.warn(`${problem} Waiting for it...`);
+      tray.notify("Ward is waiting for your network", "Phones can connect once this PC is on your home network.");
+    },
+    start: (host) => {
+      const s = (server = startServer(opts, host, hooks));
+      const moved = listenedOn !== null && listenedOn !== host;
+      listenedOn = host;
+      void s.listening.then(async () => {
+        await sendPairing();
+        sendPhones();
+        for (const note of s.notes()) log.info(note);
+        s.startLeague();
+        if (moved && s.phones().length)
+          tray.notify("This PC's address changed", "Open Ward and scan the QR code again with your phone.");
+      });
+    },
+    stop: () => {
+      server?.stop();
+      server = null;
+    },
   });
 
   tray.on("open", showWindow);
@@ -643,7 +611,7 @@ async function runApp(opts: ServerOptions): Promise<void> {
     server?.command(which === "all" ? "forget all" : `forget ${which}`, everyone);
     sendPhones();
   });
-  tray.on("update", () => void server?.update(everyone));
+  tray.on("update", () => void updater.now(everyone));
   tray.on("quit", shutdown);
   tray.on("gone", shutdown);
   tray.on("closed", () => {
@@ -653,9 +621,15 @@ async function runApp(opts: ServerOptions): Promise<void> {
     toldAboutTray = true;
     tray.notify("Ward is still running", "It keeps your phone connected. Click the Ward icon to open it, or right-click it to quit.");
   });
+  process.on("SIGTERM", shutdown);
+  tray.show();
   windowReady = true;
   for (const fn of beforeReady.splice(0)) fn();
-  process.on("SIGTERM", shutdown);
+
+  keeper.begin();
+  if (process.env[JUST_UPDATED_ENV]) log.info(`Ward updated to ${VERSION}.`);
+  else if (opts.updates) void updater.atStart();
+  if (opts.updates) updater.watch();
 }
 
 async function main(): Promise<void> {
