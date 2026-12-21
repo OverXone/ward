@@ -1,6 +1,8 @@
 # Checks every pull request (and every push to main) before it can reach a release.
 # Runs on Windows to match release.yml: the connector has Windows-specific paths (see discovery tests).
 # No secrets here: signing and the exe build stay in release.yml, on tag pushes only.
+# Actions are pinned to a commit (a tag can be moved); Dependabot proposes newer ones. Packages'
+# install scripts don't run: nothing here needs them.
 
 name: CI
 
@@ -20,14 +22,14 @@ jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       - run: npm run typecheck
 
@@ -35,3 +37,19 @@ jobs:
 
       - name: Build the phone UI (vue-tsc + vite)
         run: npm run build:web
+
+      - name: Smoke test (the real server against the mock League client)
+        run: npm run smoke
+
+  # Apart from "check", which main requires: a new advisory shouldn't block an unrelated fix.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Known vulnerabilities in the packages
+        run: npm audit --audit-level=high

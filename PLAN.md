@@ -1,5 +1,7 @@
 # Ward — Plan (v1, for review)
 
+> This is the plan Ward was started from, kept for its reasoning. Some of it has changed since: phones now keep their own key after pairing instead of getting a new token every launch, and Ward has a tray icon and window. The README describes how Ward works today.
+
 Control the League client from a phone over the local Wi-Fi. One Windows `.exe` (the connector) plus a phone web UI that the exe serves. No cloud, no accounts.
 
 ---
