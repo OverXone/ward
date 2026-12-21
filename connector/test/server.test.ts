@@ -60,7 +60,7 @@ describe.skipIf(!lanIp)("LAN server", () => {
       staticFiles: new Map([["/index.html", { contentType: "text/html", body: Buffer.from("<h1>ui</h1>"), immutable: false }]]),
     });
     await new Promise<void>((r) => server.listen(port, lanIp, () => r()));
-    socket = attachPhoneSocket(server, { host, devices, limiter: new FailureLimiter(), store, onOnline: (p) => void online.push(p.name) });
+    socket = attachPhoneSocket(server, { host, devices, limiter: new FailureLimiter(), store, onOnline: (p) => void online.push(p.name), heartbeatMs: 300 });
     code = pairing.issue();
     ticket = pairing.issueTicket();
   });
@@ -222,6 +222,30 @@ describe.skipIf(!lanIp)("LAN server", () => {
     const ws = new WebSocket(`ws://${host}/ws`, { origin: "http://evil.example" });
     const err = await new Promise<Error>((r) => ws.on("error", r));
     expect(err.message).toMatch(/403/);
+  });
+
+  it("websocket: lets only a few connections wait to sign in, and frees them again", async () => {
+    const open = () => new WebSocket(`ws://${host}/ws`, { origin: `http://${host}` });
+    const idle = [open(), open(), open(), open()];
+    await Promise.all(idle.map((ws) => new Promise((r) => ws.on("open", r))));
+    const refused = await new Promise<Error>((r) => open().on("error", r));
+    expect(refused.message).toMatch(/429/);
+    await Promise.all(idle.map((ws) => new Promise((r) => (ws.on("close", r), ws.close()))));
+    await new Promise((r) => setTimeout(r, 50));
+    const ws = open();
+    await new Promise((r) => ws.on("open", r));
+    ws.close();
+  });
+
+  it("websocket: sends signed-in phones a ping message", async () => {
+    const ws = new WebSocket(`ws://${host}/ws`, { origin: `http://${host}` });
+    await new Promise((r) => ws.on("open", r));
+    const types: string[] = [];
+    ws.on("message", (d) => types.push(JSON.parse(d.toString()).type));
+    ws.send(JSON.stringify({ type: "auth", token }));
+    for (let i = 0; i < 50 && !types.includes("ping"); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(types).toContain("ping");
+    ws.close();
   });
 
   it("websocket: closes with 4003 on a bad token", async () => {

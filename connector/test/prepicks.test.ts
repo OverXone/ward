@@ -1,12 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import type { LcuHttp } from "../src/lcu/http";
+import { describe, expect, it, vi } from "vitest";
+import { ActionError } from "../src/actions";
 import { candidates, cleanList, cleanPrepickList, emptyPrepicks, myIntent, Prepicker, roleOf } from "../src/prepicks";
 import type { Prepicks } from "../src/shared/phone-api";
 import type { LcuSession } from "../src/state/champ-select";
 import { Store, URI } from "../src/state/store";
+import { fakeReads } from "./fake-lcu";
 import { advanceTo, aramSession, draftSession } from "./fixtures/sessions";
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -26,22 +27,27 @@ function prepicks(mid: Lists, any: Lists = {}): Prepicks {
   return p;
 }
 
-async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string | null; refuseLock?: boolean } = {}) {
+async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string | null; refuseLock?: boolean; noAnswers?: number } = {}) {
   const store = new Store();
   store.setLcuStatus("connected");
-  store.attach({ getOrNull: async (p: string) => (p === URI.phase ? "ChampSelect" : null) } as unknown as LcuHttp);
+  store.attach(fakeReads((p) => (p === URI.phase ? "ChampSelect" : null)));
   await flush();
   const hovered: number[] = [];
   /** The champion on my active action each time Ward locked in. */
   const locked: number[] = [];
+  let noAnswers = opts.noAnswers ?? 0;
+  /** What Ward asked to lock in. */
+  const asked: number[] = [];
   const picker = new Prepicker({
     file: opts.file ?? null,
     store,
     hover: async (id) => {
+      if (noAnswers-- > 0) throw new ActionError(502, "lcuUnreachable");
       if (opts.refuse?.includes(id)) throw new Error("That champion isn't pickable");
       hovered.push(id);
     },
-    lock: async () => {
+    lock: async (championId) => {
+      asked.push(championId);
       const s = store.session!;
       const mine = s.actions.flat().find((a) => a.actorCellId === 2 && a.isInProgress && !a.completed);
       locked.push(mine?.championId ?? -1);
@@ -53,7 +59,7 @@ async function setup(lists: Prepicks, opts: { refuse?: number[]; file?: string |
     store.handleEvent(event(URI.session, structuredClone(s)));
     await flush();
   };
-  return { store, picker, hovered, locked, show };
+  return { store, picker, hovered, locked, asked, show };
 }
 
 /** My (cell 2) pick action in the draft fixture. */
@@ -132,6 +138,42 @@ describe("Prepicker", () => {
     bans.myTeam[2]!.championPickIntent = 61;
     await show(bans);
     expect(hovered).toEqual([61, 40]);
+  });
+
+  it("tries the same champion again when League didn't answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { hovered, show } = await setup(prepicks({ picks: [61, 62] }), { noAnswers: 1 });
+      await show(draftSession({ phase: "PLANNING" }));
+      expect(hovered).toEqual([]); // not 62: 61 may be fine
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+      expect(hovered).toEqual([61]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles after one League event, however slow the PC", async () => {
+    const { store, picker, show } = await setup(prepicks({ picks: [61] }));
+    picker.setAutoLock({ pick: true, ban: true });
+    // Every state built takes over a millisecond, so the turn timer always reads differently.
+    const slow = store as unknown as { derive(): unknown };
+    const derive = slow.derive.bind(store);
+    slow.derive = () => {
+      const until = performance.now() + 1.2;
+      while (performance.now() < until);
+      return derive();
+    };
+    let changes = 0;
+    store.on("change", () => {
+      if (++changes > 200) throw new Error("the store and the pre-picker keep each other going");
+    });
+    const session = advanceTo(draftSession(), 0);
+    session.timer = { ...session.timer!, adjustedTimeLeftInPhase: 25_000, internalNowInEpochMs: Date.now() };
+    await show(session);
+    expect(changes).toBeGreaterThan(0);
+    expect(changes).toBeLessThan(6);
   });
 
   it("skips a ban a teammate wants and tries the next one", async () => {

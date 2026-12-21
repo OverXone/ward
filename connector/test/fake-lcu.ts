@@ -6,6 +6,14 @@ import type { HttpMethod, LcuHttp, LcuResponse } from "../src/lcu/http";
 
 export type Route = (body: unknown) => { status: number; json?: unknown };
 
+/** Fake LCU that only answers GETs. Whatever `get` returns counts as League's answer (null: nothing there). */
+export function fakeReads(get: (path: string) => unknown): LcuHttp {
+  return {
+    getOrNull: async (path: string) => get(path),
+    read: async (path: string) => ({ answered: true, value: await get(path) }),
+  } as unknown as LcuHttp;
+}
+
 /** Fake LCU: records every call and answers from a route table keyed by "METHOD path". */
 export function fakeLcu(routes: Record<string, Route>) {
   const calls: { method: string; path: string; body: unknown }[] = [];
@@ -20,6 +28,10 @@ export function fakeLcu(routes: Record<string, Route>) {
     async json(method: HttpMethod, path: string, body?: unknown) {
       const res = await request(method, path, body);
       return { status: res.status, data: res.body.length ? JSON.parse(res.body.toString()) : undefined };
+    },
+    async read(path: string) {
+      const res = await request("GET", path);
+      return { answered: res.status < 500, value: res.status === 200 && res.body.length ? JSON.parse(res.body.toString()) : null };
     },
     async getOrNull(path: string) {
       const res = await request("GET", path);

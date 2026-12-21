@@ -113,6 +113,24 @@ describe("deriveLobby party issues", () => {
     expect(flex(["MIDDLE", "UTILITY", "UTILITY"], "MIDDLE")).toMatch(/Two teammates both have Support/);
   });
 
+  it("only stops the queue where that's known; elsewhere it's a hint, and none without roles", () => {
+    const view = (queueId: number, showPositionSelector: boolean, codes: string[] = []) =>
+      deriveLobby(
+        {
+          canStartActivity: true,
+          localMember: { firstPositionPreference: "JUNGLE" },
+          gameConfig: { queueId, showPositionSelector },
+          members: [{ firstPositionPreference: "JUNGLE" }, { firstPositionPreference: "JUNGLE" }],
+          restrictions: codes.map((restrictionCode) => ({ restrictionCode })),
+        },
+        null,
+      );
+    expect(view(440, true)).toMatchObject({ partyIssue: { code: "partySameRoleMine" }, partyIssueStops: true });
+    expect(view(400, true)).toMatchObject({ partyIssue: { code: "partySameRoleMine" }, partyIssueStops: false });
+    expect(view(400, true, ["QPPartyPositionCoverageRestriction"])).toMatchObject({ partyIssueStops: true });
+    expect(view(450, false)).toMatchObject({ partyIssue: null, partyIssueStops: false });
+  });
+
   it("lets Fill and unchosen roles repeat", () => {
     expect(flex(["FILL", "FILL", "UNSELECTED", "UNSELECTED", "TOP"], "TOP")).toBeNull();
   });

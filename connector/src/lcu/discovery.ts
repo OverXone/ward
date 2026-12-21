@@ -13,6 +13,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { powershellPath, system32 } from "../windows";
 
 export interface LcuCredentials {
   port: number;
@@ -47,7 +48,7 @@ function run(file: string, args: string[], timeoutMs: number): Promise<string> {
 /** true/false if we could tell, undefined if tasklist itself failed. */
 export async function isClientRunning(): Promise<boolean | undefined> {
   try {
-    const out = await run("tasklist.exe", ["/FI", `IMAGENAME eq ${UX_EXE}`, "/FO", "CSV", "/NH"], 5000);
+    const out = await run(system32("tasklist.exe"), ["/FI", `IMAGENAME eq ${UX_EXE}`, "/FO", "CSV", "/NH"], 5000);
     return out.toLowerCase().includes(UX_EXE.toLowerCase());
   } catch {
     return undefined;
@@ -67,7 +68,7 @@ export async function queryUxProcess(): Promise<ProcessInfo | null> {
     `if ($p) { $p | ConvertTo-Json -Compress }`;
   // -EncodedCommand avoids every quoting pitfall between Node, Windows and PowerShell.
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const out = (await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], 15000)).trim();
+  const out = (await run(powershellPath(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], 15000)).trim();
   if (!out) return null;
   const parsed = JSON.parse(out) as { ProcessId?: number; ExecutablePath?: string | null; CommandLine?: string | null };
   if (typeof parsed.ProcessId !== "number") return null;

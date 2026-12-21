@@ -67,10 +67,13 @@ export interface LobbyView {
   /** This mode needs champion and role slots (Quickplay, Swiftplay), which only the PC sets. */
   needsSlots: boolean;
   /**
-   * Why League won't start the queue for this party even though it says it can (canStartActivity
-   * stays true): e.g. two players with the same first role. Null when there's no such problem.
+   * Why League won't (or may not) start the queue for this party even though it says it can
+   * (canStartActivity stays true): e.g. two players with the same first role. Null when there's no
+   * such problem.
    */
   partyIssue: Msg | null;
+  /** That problem is known to stop the queue. If not, it's a hint and I may still try. */
+  partyIssueStops: boolean;
 }
 
 /** A game mode I could switch my lobby to (GET /api/queues). */
@@ -373,9 +376,14 @@ export interface ChampionSummary {
   positions: ChampionPosition[];
 }
 
+/** How often Ward sends something over the phone websocket, even when nothing changed. */
+export const PING_EVERY_MS = 20_000;
+
 /** Messages sent over the phone websocket. */
 export type ServerMessage =
   | { type: "state"; state: PhoneState }
+  /** Sent every PING_EVERY_MS so the phone notices a connection that died without closing. */
+  | { type: "ping" }
   | { type: "error"; message: string };
 
 export type ClientMessage = { type: "auth"; token: string };

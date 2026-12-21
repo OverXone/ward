@@ -44,6 +44,8 @@ export interface PairingOptions {
   ttlMs?: number;
   maxAttempts?: number;
   now?: () => number;
+  /** The code was used up by wrong guesses (so the window can say so and show a new one). */
+  onBurned?: () => void;
 }
 
 /**
@@ -58,11 +60,13 @@ export class Pairing {
   private readonly ttlMs: number;
   private readonly maxAttempts: number;
   private readonly now: () => number;
+  private readonly onBurned: () => void;
 
   constructor(opts: PairingOptions = {}) {
     this.ttlMs = opts.ttlMs ?? 5 * 60_000;
     this.maxAttempts = opts.maxAttempts ?? 5;
     this.now = opts.now ?? Date.now;
+    this.onBurned = opts.onBurned ?? (() => {});
   }
 
   /** Creates a fresh code (replacing any previous one). Returns it unformatted. */
@@ -110,7 +114,10 @@ export class Pairing {
       return true;
     }
     this.attemptsLeft--;
-    if (this.attemptsLeft <= 0) this.code = null;
+    if (this.attemptsLeft <= 0) {
+      this.code = null;
+      this.onBurned();
+    }
     return false;
   }
 }

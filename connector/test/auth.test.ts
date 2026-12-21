@@ -55,6 +55,14 @@ describe("Pairing", () => {
     expect(p.active).toBe(false);
   });
 
+  it("says when wrong guesses used the code up", () => {
+    let burned = 0;
+    const p = new Pairing({ onBurned: () => burned++ });
+    p.issue();
+    for (let i = 0; i < 7; i++) p.redeem("WRONG");
+    expect(burned).toBe(1);
+  });
+
   it("rejects non-strings and oversized input without consuming attempts", () => {
     const p = new Pairing({ maxAttempts: 1 });
     const code = p.issue();

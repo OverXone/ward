@@ -17,6 +17,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { powershellPath } from "./windows";
 
 export const TRAY_SCRIPT = String.raw`param([Parameter(Mandatory = $true)][string]$Exe)
 $ErrorActionPreference = 'Stop'
@@ -86,11 +87,6 @@ Send 'ready'
 `;
 
 const READY_TIMEOUT_MS = 15_000;
-
-function powershellPath(): string {
-  const root = process.env.SystemRoot || "C:\\Windows";
-  return path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-}
 
 /**
  * Writes the tray helper exe to the data folder, named after its hash so a running copy (from an

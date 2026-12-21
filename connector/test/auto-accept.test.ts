@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoAccept, PHONE_SEEN_MS } from "../src/auto-accept";
-import type { LcuHttp } from "../src/lcu/http";
 import { Store, URI } from "../src/state/store";
+import { fakeReads } from "./fake-lcu";
 
 const tick = () => new Promise((r) => setImmediate(r));
 const event = (uri: string, data: unknown) => ({ uri, eventType: "Update", data });
@@ -15,7 +15,7 @@ async function setup(opts: { online?: boolean; file?: string | null } = {}) {
   store.setLcuStatus("connected");
   // Answers a phase, so the store doesn't keep re-reading everything (which would clear the ready check).
   const lcu = { phase: "Lobby" };
-  store.attach({ getOrNull: async (p: string) => (p === URI.phase ? lcu.phase : null) } as unknown as LcuHttp);
+  store.attach(fakeReads((p) => (p === URI.phase ? lcu.phase : null)));
   await tick();
   const clock = { t: 1_000_000 };
   /** online: a phone has the page open now; leftAt: when the last one closed it. */
@@ -72,6 +72,29 @@ describe("auto-accept", () => {
     store.handleEvent(readyCheck());
     await vi.advanceTimersByTimeAsync(2000);
     expect(accept).toHaveBeenCalledTimes(2);
+  });
+
+  it("tries again when League doesn't answer, until it's accepted or over", async () => {
+    const { store, accept, auto } = await setup();
+    auto.set(true);
+    accept.mockRejectedValueOnce(new Error("Couldn't reach the League client"));
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(accept).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(accept).toHaveBeenCalledTimes(2); // accepted: no more tries
+
+    // I decline while Ward is still trying: it stops.
+    store.handleEvent({ uri: URI.readyCheck, eventType: "Delete", data: null });
+    accept.mockRejectedValue(new Error("Couldn't reach the League client"));
+    store.handleEvent(readyCheck());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(accept).toHaveBeenCalledTimes(3);
+    store.handleEvent(readyCheck("Declined", 3));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(accept).toHaveBeenCalledTimes(3);
   });
 
   it("doesn't accept when no phone ever had Ward open, but does if one connects in time", async () => {

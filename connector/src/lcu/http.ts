@@ -18,6 +18,12 @@ export interface LcuResponse {
   body: Buffer;
 }
 
+/** What a GET told us. `value` is null when League has nothing there, and whenever it didn't answer. */
+export interface LcuAnswer<T> {
+  answered: boolean;
+  value: T | null;
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 // Paths are built by our own code from constants, validated integers and percent-encoded ids
@@ -100,14 +106,23 @@ export class LcuHttp {
     return { status: res.status, data };
   }
 
-  /** GET that returns parsed JSON on 2xx and null otherwise (including network errors). */
-  async getOrNull<T = unknown>(path: string): Promise<T | null> {
+  /**
+   * GET that tells "League says there's nothing" (a 404, say) from "no idea" (a timeout, a network or
+   * server error): only the first is a reason to clear what's on the phone.
+   */
+  async read<T = unknown>(path: string): Promise<LcuAnswer<T>> {
     try {
       const { status, data } = await this.json<T>("GET", path);
-      return status >= 200 && status < 300 && data !== undefined ? data : null;
+      if (status >= 200 && status < 300 && data !== undefined) return { answered: true, value: data };
+      return { answered: status >= 200 && status < 500 && status !== 408 && status !== 429, value: null };
     } catch {
-      return null;
+      return { answered: false, value: null };
     }
+  }
+
+  /** GET that returns parsed JSON on 2xx and null otherwise (including network errors). */
+  async getOrNull<T = unknown>(path: string): Promise<T | null> {
+    return (await this.read<T>(path)).value;
   }
 
   destroy(): void {

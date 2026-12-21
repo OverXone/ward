@@ -230,9 +230,10 @@ export async function inviteOutcome(http: LcuHttp, ids: unknown[], before: strin
 /** Polls the session briefly until the action is completed (or gone, e.g. phase moved on). */
 export async function waitCompleted(http: LcuHttp, actionId: number, tries = 8, delayMs = 100): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
-    const s = await http.getOrNull<LcuSession>(URI.session);
+    const { answered, value: s } = await http.read<LcuSession>(URI.session);
     const a = s?.actions?.flat().find((x) => x.id === actionId);
-    if (!s || !a || a.completed) return true;
+    // No answer says nothing about the action: look again.
+    if (answered && (!a || a.completed)) return true;
     await new Promise((r) => setTimeout(r, delayMs));
   }
   return false;
@@ -545,7 +546,7 @@ const ACTIONS = {
     async run(_input, http) {
       const rc = await http.getOrNull<{ state?: string }>(URI.readyCheck);
       if (rc?.state !== "InProgress") throw new ActionError(409, "noReadyCheck");
-      await call(http, "POST", "/lol-matchmaking/v1/ready-check/accept");
+      if ((await call(http, "POST", "/lol-matchmaking/v1/ready-check/accept")) === 404) throw new ActionError(409, "noReadyCheck");
     },
   },
   "ready-check/decline": {
@@ -553,7 +554,7 @@ const ACTIONS = {
     async run(_input, http) {
       const rc = await http.getOrNull<{ state?: string }>(URI.readyCheck);
       if (rc?.state !== "InProgress") throw new ActionError(409, "noReadyCheck");
-      await call(http, "POST", "/lol-matchmaking/v1/ready-check/decline");
+      if ((await call(http, "POST", "/lol-matchmaking/v1/ready-check/decline")) === 404) throw new ActionError(409, "noReadyCheck");
     },
   },
   /**
@@ -611,14 +612,18 @@ const ACTIONS = {
       if (status === 404) throw new ActionError(409, "actionGone");
     },
   },
+  /** `championId` is what the phone shows as mine: anything else on my turn by now isn't locked in. */
   "champ-select/lock": {
-    keys: [],
-    async run(_input, http, ctx) {
+    keys: ["championId"],
+    validate: (input) => void (input.championId === undefined || championIdFrom(input)),
+    async run(input, http, ctx) {
       const session = await getSession(http);
       const action = findMyActiveAction(session);
       if (!action) throw new ActionError(409, "notYourTurn");
       if (!(action.championId > 0)) throw new ActionError(409, "selectFirst");
       const championId = action.championId;
+      // Optional: a page loaded before an update of Ward doesn't send it.
+      if (input.championId !== undefined && input.championId !== championId) throw new ActionError(409, "hoverChanged");
       await assertAllowed(http, ctx, action, championId, session);
       const path = actionPath(action.id);
 
