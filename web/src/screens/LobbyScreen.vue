@@ -2,6 +2,7 @@
 import { PREPICK_ROLES, type LobbyView, type PrepickRole, type RunesView } from "@shared/phone-api";
 import { computed, ref } from "vue";
 import AutoAcceptToggle from "../components/AutoAcceptToggle.vue";
+import ChampSlots from "../components/ChampSlots.vue";
 import ChampIcon from "../components/ChampIcon.vue";
 import ChatButton from "../components/ChatButton.vue";
 import FriendsSheet from "../components/FriendsSheet.vue";
@@ -40,6 +41,8 @@ const rolesMissing = computed(() => {
   return first === "UNSELECTED" || (first !== "FILL" && second === "UNSELECTED");
 });
 
+const slotsMissing = computed(() => !!props.lobby?.needsSlots && props.lobby.slots.some((s) => !s.championId));
+
 // A delay League reported earlier (say, after cancelling a queue with a dodge timer). The queue can
 // still be started; League holds the search until the timer ends.
 const penalty = computed(() => {
@@ -51,10 +54,10 @@ const penalty = computed(() => {
 const blocker = computed(() => {
   if (!props.lobby) return t("loadingLobby");
   if (props.lobby.partyIssue && props.lobby.partyIssueStops) return tMsg(props.lobby.partyIssue);
-  if (!props.lobby.isLeader) return rolesMissing.value ? t("pickRolesLeaderStarts") : t("onlyLeaderStarts");
+  if (!props.lobby.isLeader) return rolesMissing.value ? t("pickRolesLeaderStarts") : slotsMissing.value ? t("slotsLeaderStarts") : t("onlyLeaderStarts");
   if (props.lobby.canStartActivity) return null;
   if (rolesMissing.value) return t("pickRolesFirst");
-  if (props.lobby.needsSlots) return t("needsSlots");
+  if (slotsMissing.value) return t("needsSlots");
   return t("cantStartYet");
 });
 
@@ -90,6 +93,7 @@ async function startQueue() {
     </div>
     <div class="grow"></div>
     <RolePicker v-if="lobby?.showRoles" :roles="lobby.roles" />
+    <ChampSlots v-if="lobby?.needsSlots" :slots="lobby.slots" />
     <div class="cards">
       <RunesButton v-if="runes" :runes="runes" card />
       <button class="prepicks" :aria-label="`${t('prepicks')}: ${prepickText}`" @click="prepicking = true">

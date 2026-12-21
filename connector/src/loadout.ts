@@ -195,6 +195,15 @@ export class Loadout {
     return this.spells;
   }
 
+  /** Spells I own, or null when League doesn't say. */
+  private async ownedSpells(): Promise<Set<number> | null> {
+    const http = this.http;
+    const me = http ? await http.getOrNull<{ summonerId?: unknown }>("/lol-summoner/v1/current-summoner") : null;
+    if (!http || !isId(me?.summonerId)) return null;
+    const inv = await http.getOrNull<{ spells?: unknown }>(`/lol-collections/v1/inventories/${me.summonerId}/spells`);
+    return Array.isArray(inv?.spells) ? new Set(inv.spells.filter(isId)) : null;
+  }
+
   /**
    * Spells I can take into this game: in the current game mode and owned. If the client doesn't say
    * (no mode, no inventory), that filter is skipped and League still refuses anything not allowed.
@@ -203,21 +212,31 @@ export class Loadout {
     const http = this.http;
     const all = await this.allSpells();
     if (!http || !all) return null;
-    const [flow, me, cs] = await Promise.all([
+    const [flow, owned, cs] = await Promise.all([
       http.getOrNull<{ gameData?: { queue?: { gameMode?: unknown } } }>("/lol-gameflow/v1/session"),
-      http.getOrNull<{ summonerId?: unknown }>("/lol-summoner/v1/current-summoner"),
+      this.ownedSpells(),
       http.getOrNull<{ localPlayerCellId?: unknown; myTeam?: unknown }>("/lol-champ-select/v1/session"),
     ]);
     const mode = typeof flow?.gameData?.queue?.gameMode === "string" ? flow.gameData.queue.gameMode : null;
-    let owned: Set<number> | null = null;
-    if (isId(me?.summonerId)) {
-      const inv = await http.getOrNull<{ spells?: unknown }>(`/lol-collections/v1/inventories/${me.summonerId}/spells`);
-      if (Array.isArray(inv?.spells)) owned = new Set(inv.spells.filter(isId));
-    }
     const list = all.filter((s) => (!mode || s.modes.includes(mode)) && (!owned || owned.has(s.id)));
     for (const s of list) if (s.icon) this.imagePaths.set(`spell:${s.id}`, s.icon);
     const position = myPosition(cs);
     return list.filter((s) => s.id !== SMITE_SPELL_ID || smiteAllowed(position)).map(({ id, name }) => ({ id, name }));
+  }
+
+  /**
+   * Spells for a champion slot of a Quickplay or Swiftplay lobby: there's no champion select yet, so
+   * the mode comes from the lobby. Smite is included; it's only for the jungle role (smiteAllowed).
+   */
+  async slotSpells(mode: unknown): Promise<SpellOption[] | null> {
+    const all = await this.allSpells();
+    if (!all) return null;
+    const owned = await this.ownedSpells();
+    const inMode = (m: unknown) => all.filter((s) => typeof m === "string" && s.modes.includes(m) && (!owned || owned.has(s.id)));
+    let list = inMode(mode);
+    if (list.length < 2) list = inMode("CLASSIC"); // a mode the spell list doesn't name; both are Summoner's Rift
+    for (const s of list) if (s.icon) this.imagePaths.set(`spell:${s.id}`, s.icon);
+    return list.map(({ id, name }) => ({ id, name }));
   }
 
   /** Skins (and their chromas) I can use on my current champion; empty before I've picked. */

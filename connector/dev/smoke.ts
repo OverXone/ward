@@ -371,6 +371,16 @@ async function main() {
   await waitFor("ARAM lobby opened", () => state?.phase === "Lobby" && state.lobby?.queueName === "ARAM" && state.lobby.isLeader);
   check(true, "lobby opened from the phone");
 
+  // --- champion slots (Swiftplay) ---
+  check((await act("lobby/mode", { queueId: 480 })).status === 204, "switch to Swiftplay");
+  await waitFor("empty slots", () => state?.lobby?.needsSlots && state.lobby.slots.length === 2 && !state.lobby.canStartActivity);
+  const slotOptions = await get<{ champions: number[]; spells: { id: number }[] }>("/api/slots/options");
+  const slot = (i: number, championId: number) => act("lobby/slot", { slot: i, championId, role: i ? "JUNGLE" : "MIDDLE", spell1Id: 4, spell2Id: i ? 11 : 14 });
+  check((await slot(0, 99999)).status === 409, "slot with a champion I don't have refused");
+  check((await slot(0, slotOptions.champions[0]!)).status === 204 && (await slot(1, slotOptions.champions[1]!)).status === 204, "both champion slots filled");
+  await waitFor("slots shown and queue possible", () => state?.lobby?.canStartActivity && state.lobby.slots[1]!.role === "JUNGLE" && state.lobby.slots[1]!.championId === slotOptions.champions[1]);
+  check(true, "Swiftplay can start once both slots are filled");
+
   // --- lobby controls as the leader ---
   const friendsNow = await get<{ handle: string; name: string }[]>("/api/friends");
   check((await act("lobby/invite", { friend: friendsNow.find((f) => f.name === "DuoPartner")!.handle })).status === 204, "invite DuoPartner again");
