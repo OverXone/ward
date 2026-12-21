@@ -11,6 +11,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { powershellPath, system32 } from "../windows";
@@ -27,6 +28,8 @@ export interface DiscoveryResult {
   credentials: LcuCredentials | null;
   /** Human-readable diagnostics (never contain the password). */
   notes: string[];
+  /** League surely isn't running (not just "couldn't find it"). */
+  closed?: boolean;
 }
 
 const UX_EXE = "LeagueClientUx.exe";
@@ -134,6 +137,42 @@ export interface DiscoveryOptions {
   leagueDir?: string;
 }
 
+/** How often the full search runs while League is closed (and its folder is known). */
+export const FULL_SEARCH_MS = 15_000;
+
+/**
+ * `discover` for polling every couple of seconds all day. While League is closed, looking for its
+ * lockfile (one file read, no process started) notices it opening; the full search, which starts
+ * tasklist, only runs now and then in case that misses it.
+ */
+export function pollingDiscover(
+  opts: DiscoveryOptions = {},
+  deps: { full?: typeof discover; dirs?: () => Promise<string[]>; hasLockfile?: (dir: string) => Promise<boolean>; now?: () => number } = {},
+): () => Promise<DiscoveryResult> {
+  const full = deps.full ?? discover;
+  const dirs = deps.dirs ?? installDirs;
+  const hasLockfile = deps.hasLockfile ?? (async (dir) => (await readLockfileIn(dir)) !== null);
+  const now = deps.now ?? Date.now;
+  let closed: DiscoveryResult | null = null;
+  let searchedAt = 0;
+  return async () => {
+    if (closed && now() - searchedAt < FULL_SEARCH_MS) {
+      const known = await dirs();
+      if (known.length && !(await Promise.all(known.map(hasLockfile))).some(Boolean)) return closed;
+    }
+    searchedAt = now();
+    const result = await full(opts);
+    closed = result.closed ? result : null;
+    return result;
+  };
+}
+
+/** League's folders that exist on this PC. */
+async function installDirs(): Promise<string[]> {
+  const fromSettings = await installDirFromProductSettings();
+  return [...new Set([...(fromSettings ? [fromSettings] : []), ...DEFAULT_INSTALL_DIRS])].filter((d) => existsSync(d));
+}
+
 export async function discover(opts: DiscoveryOptions = {}): Promise<DiscoveryResult> {
   const notes: string[] = [];
 
@@ -152,7 +191,7 @@ export async function discover(opts: DiscoveryOptions = {}): Promise<DiscoveryRe
   const running = await isClientRunning();
   if (running === false) {
     notes.push(`${UX_EXE} is not running`);
-    return { credentials: null, notes };
+    return { credentials: null, notes, closed: true };
   }
   if (running === undefined) notes.push("tasklist failed; trying anyway");
 

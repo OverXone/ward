@@ -6,6 +6,7 @@
  * data folder (Windows then shows "Windows PowerShell"). One line per message:
  *
  *   Ward -> tray:  notify<TAB>title<TAB>text   update<TAB>version (or empty to hide)   focus<TAB>pid   exit
+ *                  (and more for the window, which only the helper has: see WardTray.cs)
  *   tray -> Ward:  ready   open   open-new (focus didn't work)   update   quit
  *
  * The script quits and removes the icon when its stdin closes, so the icon never outlives Ward.
@@ -261,9 +262,27 @@ export class Tray extends EventEmitter<TrayEvents> {
     for (const line of text.split(/\r?\n/)) if (line.trim()) this.send(`log\t${clean(line.trimEnd(), 500)}`);
   }
 
-  /** The pairing QR code (a small PNG, one pixel per module), the address to type and the code. */
-  pairing(png: Buffer, address: string, code: string): void {
-    this.send(`qr\t${png.toString("base64")}\t${clean(address, 100)}\t${clean(code, 20)}`);
+  /**
+   * The pairing QR code (a small PNG, one pixel per module), the address to type, the code and how
+   * many seconds until Ward shows a new one.
+   */
+  pairing(png: Buffer, address: string, code: string, seconds: number): void {
+    this.send(`qr\t${png.toString("base64")}\t${clean(address, 100)}\t${clean(code, 20)}\t${Math.round(seconds)}`);
+  }
+
+  /** A new code next to the same QR code. `seconds`: how long until the next one. */
+  code(code: string, seconds: number): void {
+    this.send(`code\t${clean(code, 20)}\t${Math.round(seconds)}`);
+  }
+
+  /** Where the activity log is saved, for the window's "Save log" button. */
+  logFile(file: string): void {
+    this.send(`logfile\t${clean(file, 500)}`);
+  }
+
+  /** Ward.exe's path, for the "Start with Windows" switch (the helper keeps that setting itself). */
+  exe(file: string): void {
+    this.send(`exe\t${clean(file, 500)}`);
   }
 
   /** Paired phones as "name" and "last used" pairs. */

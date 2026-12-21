@@ -1,11 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { parseCommandLine, parseLockfile } from "../src/lcu/discovery";
+import { type DiscoveryResult, FULL_SEARCH_MS, parseCommandLine, parseLockfile, pollingDiscover } from "../src/lcu/discovery";
 import { powershellPath, system32 } from "../src/windows";
 
 describe("system32", () => {
   it("gives full paths, so a program lying next to Ward.exe never runs instead", () => {
     expect(system32("tasklist.exe")).toMatch(/^[A-Z]:\\.*\\System32\\tasklist\.exe$/i);
     expect(powershellPath()).toMatch(/^[A-Z]:\\.*\\powershell\.exe$/i);
+  });
+});
+
+describe("pollingDiscover", () => {
+  function setup(dirs = ["C:\\League"]) {
+    const s = { now: 1_000_000, lockfile: false, searches: 0, result: { credentials: null, notes: [], closed: true } as DiscoveryResult };
+    const poll = pollingDiscover({}, { now: () => s.now, dirs: async () => dirs, hasLockfile: async () => s.lockfile, full: async () => (s.searches++, s.result) });
+    return { s, poll };
+  }
+
+  it("while League is closed, only looks for its lockfile between full searches", async () => {
+    const { s, poll } = setup();
+    for (let i = 0; i < 5; i++, s.now += 2000) expect(await poll()).toMatchObject({ credentials: null, closed: true });
+    expect(s.searches).toBe(1);
+    s.now += FULL_SEARCH_MS;
+    await poll();
+    expect(s.searches).toBe(2);
+  });
+
+  it("searches at once when the lockfile appears, and every time while League is starting", async () => {
+    const { s, poll } = setup();
+    await poll();
+    s.lockfile = true;
+    s.result = { credentials: null, notes: ["starting"] };
+    s.now += 2000;
+    await poll();
+    s.lockfile = false;
+    s.now += 2000;
+    await poll();
+    expect(s.searches).toBe(3);
+  });
+
+  it("always searches when it doesn't know League's folder", async () => {
+    const { s, poll } = setup([]);
+    await poll();
+    await poll();
+    expect(s.searches).toBe(2);
   });
 });
 

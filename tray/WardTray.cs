@@ -4,7 +4,8 @@
 //
 //   Ward -> helper:  notify<TAB>title<TAB>text   update<TAB>version (or empty)   focus<TAB>pid
 //                    show   hide   title<TAB>text   log<TAB>line
-//                    qr<TAB>base64 png<TAB>address<TAB>code   phones<TAB>name<US>last used<RS>...   exit
+//                    qr<TAB>base64 png<TAB>address<TAB>code<TAB>seconds   code<TAB>code<TAB>seconds
+//                    phones<TAB>name<US>last used<RS>...   logfile<TAB>path   exe<TAB>path of Ward.exe   exit
 //   helper -> Ward:  ready   open   open-new   update   quit   newqr   forget<TAB>n|all   closed
 //
 // When stdin closes (Ward exited), the icon and window go away and the helper quits.
@@ -20,6 +21,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Ward")]
 [assembly: AssemblyProduct("Ward")]
@@ -40,6 +42,63 @@ namespace Ward
         }
     }
 
+    /// <summary>"Start with Windows": Ward.exe in this user's Run key. Off until the user turns it on.</summary>
+    internal static class Autostart
+    {
+        internal static string KeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string Name = "Ward";
+        private static string exe = "";
+
+        private static string Command { get { return "\"" + exe + "\" --minimized"; } }
+
+        /// <summary>Remembers where Ward.exe is. If it was moved since it was turned on, follows it.</summary>
+        internal static void SetExe(string path)
+        {
+            exe = path;
+            var current = Read();
+            if (current == null || current == Command) return;
+            var end = current.IndexOf('"', 1);
+            var target = current.StartsWith("\"") && end > 0 ? current.Substring(1, end - 1) : current;
+            // Another copy that's still there (a test build, say) keeps the setting.
+            if (!File.Exists(target)) Set(true);
+        }
+
+        internal static bool Known { get { return exe.Length > 0; } }
+
+        /// <summary>True when it's this Ward.exe that starts with Windows.</summary>
+        internal static bool On { get { return Known && Read() == Command; } }
+
+        /// <summary>False if Windows didn't let us.</summary>
+        internal static bool Set(bool on)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(KeyPath))
+                {
+                    if (key == null) return false;
+                    if (on) key.SetValue(Name, Command);
+                    else key.DeleteValue(Name, false);
+                }
+                return true;
+            }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+            catch (IOException) { return false; }
+        }
+
+        private static string Read()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(KeyPath))
+                    return key == null ? null : key.GetValue(Name) as string;
+            }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (System.Security.SecurityException) { return null; }
+            catch (IOException) { return null; }
+        }
+    }
+
     internal sealed class WardWindow : Form
     {
         private readonly Action<string> send;
@@ -52,6 +111,14 @@ namespace Ward
         private readonly TextBox activity = new TextBox();
         private readonly Button update = new Button();
         private readonly Label noPhones = new Label();
+        private readonly Label codeTime = new Label();
+        private readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer();
+        private DateTime codeUntil = DateTime.MinValue;
+        private readonly Button saveLog = new Button();
+        private string logFile = "";
+        private readonly CheckBox autostart = new CheckBox();
+        /// <summary>The user switched "Start with Windows".</summary>
+        public Action<bool> AutostartClicked;
         public bool Quitting;
 
         public WardWindow(Action<string> send)
@@ -63,7 +130,7 @@ namespace Ward
             Font = new Font("Segoe UI", 9.5F);
             BackColor = Color.White;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 640);
+            ClientSize = new Size(560, 680);
             MinimumSize = new Size(480, 560);
 
             var layout = new TableLayoutPanel();
@@ -105,7 +172,13 @@ namespace Ward
             code.Font = new Font("Consolas", 20F, FontStyle.Bold);
             code.Margin = new Padding(0, 4, 0, 0);
             info.Controls.Add(code);
-            info.Controls.Add(Note("The QR code works once. The code works once, for 5 minutes.", 280, Color.DimGray));
+            codeTime.AutoSize = true;
+            codeTime.ForeColor = Color.DimGray;
+            codeTime.Margin = new Padding(0, 0, 0, 0);
+            info.Controls.Add(codeTime);
+            info.Controls.Add(Note("The QR code and the code work once each.", 280, Color.DimGray));
+            clock.Interval = 500;
+            clock.Tick += delegate { ShowCodeTime(); };
             var newQr = new Button();
             newQr.Text = "New QR code";
             newQr.AutoSize = true;
@@ -163,7 +236,23 @@ namespace Ward
             activityPanel.ColumnCount = 1;
             activityPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             activityPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            activityPanel.Controls.Add(Heading("Activity"), 0, 0);
+            var activityBar = new TableLayoutPanel();
+            activityBar.Dock = DockStyle.Fill;
+            activityBar.AutoSize = true;
+            activityBar.Margin = new Padding(0);
+            activityBar.ColumnCount = 2;
+            activityBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            activityBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var activityHeading = Heading("Activity");
+            activityHeading.Anchor = AnchorStyles.Left;
+            activityBar.Controls.Add(activityHeading, 0, 0);
+            saveLog.Text = "Save log...";
+            saveLog.AutoSize = true;
+            saveLog.Margin = new Padding(0);
+            saveLog.Visible = false;
+            saveLog.Click += delegate { SaveLog(); };
+            activityBar.Controls.Add(saveLog, 1, 0);
+            activityPanel.Controls.Add(activityBar, 0, 0);
             activity.Multiline = true;
             activity.ReadOnly = true;
             activity.ScrollBars = ScrollBars.Vertical;
@@ -184,8 +273,20 @@ namespace Ward
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var hint = Note("Closing this window keeps Ward running in the tray.", 300, Color.DimGray);
-            hint.Anchor = AnchorStyles.Left;
-            bottom.Controls.Add(hint, 0, 0);
+            var left = new FlowLayoutPanel();
+            left.FlowDirection = FlowDirection.TopDown;
+            left.WrapContents = false;
+            left.AutoSize = true;
+            left.Margin = new Padding(0);
+            autostart.Text = "Start with Windows";
+            autostart.AutoSize = true;
+            autostart.AutoCheck = false;
+            autostart.Visible = false;
+            autostart.Margin = new Padding(3, 0, 0, 2);
+            autostart.Click += delegate { if (AutostartClicked != null) AutostartClicked(!autostart.Checked); };
+            left.Controls.Add(autostart);
+            left.Controls.Add(hint);
+            bottom.Controls.Add(left, 0, 0);
             update.AutoSize = true;
             update.Visible = false;
             update.Click += delegate { send("update"); };
@@ -234,13 +335,72 @@ namespace Ward
             return MessageBox.Show(this, question, "Ward", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
         }
 
-        public void SetPairing(Image image, string addressText, string codeText)
+        public void SetAutostart(bool on)
+        {
+            autostart.Visible = true;
+            autostart.Checked = on;
+        }
+
+        public void SetLogFile(string path)
+        {
+            logFile = path;
+            saveLog.Visible = path.Length > 0;
+        }
+
+        /// <summary>Copies the saved log (and the one before it) to a file the user chooses.</summary>
+        private void SaveLog()
+        {
+            using (var dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Save Ward's log";
+                dialog.FileName = "ward-log-" + DateTime.Now.ToString("yyyy-MM-dd") + ".txt";
+                dialog.Filter = "Text file (*.txt)|*.txt";
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try { WriteLog(logFile, dialog.FileName); }
+                catch (IOException e) { MessageBox.Show(this, "The log couldn't be saved. " + e.Message, "Ward"); }
+                catch (UnauthorizedAccessException e) { MessageBox.Show(this, "The log couldn't be saved. " + e.Message, "Ward"); }
+            }
+        }
+
+        internal static void WriteLog(string log, string target)
+        {
+            var older = Path.Combine(Path.GetDirectoryName(log), "ward.old.log");
+            var text = new StringBuilder();
+            foreach (var file in new[] { older, log })
+            {
+                if (!File.Exists(file)) continue;
+                // Ward may be writing to it right now.
+                using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    text.Append(reader.ReadToEnd());
+            }
+            File.WriteAllText(target, text.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>Shows a pairing code (empty: none right now) and when the next one comes.</summary>
+        public void SetCode(string codeText, int seconds)
+        {
+            code.Text = codeText.Length > 0 ? codeText : "Wait...";
+            codeUntil = DateTime.UtcNow.AddSeconds(seconds);
+            clock.Start();
+            ShowCodeTime();
+        }
+
+        private void ShowCodeTime()
+        {
+            var left = Math.Max(0, (int)Math.Ceiling((codeUntil - DateTime.UtcNow).TotalSeconds));
+            var text = "New code in " + (left / 60) + ":" + (left % 60).ToString("00");
+            if (codeTime.Text != text) codeTime.Text = text;
+        }
+
+        public void SetPairing(Image image, string addressText, string codeText, int seconds)
         {
             var old = qr.Image;
             qr.Image = image;
             if (old != null) old.Dispose();
             address.Text = "Or open  " + addressText + "  on the phone and enter:";
-            code.Text = codeText;
+            SetCode(codeText, seconds);
         }
 
         public void SetPhones(List<string> items)
@@ -304,6 +464,7 @@ namespace Ward
 
         private readonly NotifyIcon icon;
         private readonly ToolStripMenuItem updateItem;
+        private readonly ToolStripMenuItem autostartItem;
         private readonly WardWindow window;
         private readonly TextWriter output;
 
@@ -327,6 +488,11 @@ namespace Ward
             quit.Click += delegate { Send("quit"); };
             menu.Items.Add(open);
             menu.Items.Add(updateItem);
+            autostartItem = new ToolStripMenuItem("Start with Windows");
+            autostartItem.Visible = false;
+            autostartItem.Click += delegate { SwitchAutostart(!autostartItem.Checked); };
+            window.AutostartClicked = SwitchAutostart;
+            menu.Items.Add(autostartItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(quit);
 
@@ -342,6 +508,26 @@ namespace Ward
             reader.IsBackground = true;
             reader.Start();
             Send("ready");
+        }
+
+        private void SwitchAutostart(bool on)
+        {
+            if (!Autostart.Set(on)) MessageBox.Show("Windows didn't let Ward change that.", "Ward");
+            ShowAutostart();
+        }
+
+        private void ShowAutostart()
+        {
+            var on = Autostart.On;
+            autostartItem.Visible = true;
+            autostartItem.Checked = on;
+            window.SetAutostart(on);
+        }
+
+        private static int Seconds(string[] parts, int at)
+        {
+            int n;
+            return parts.Length > at && int.TryParse(parts[at], out n) ? n : 0;
         }
 
         private void Send(string message)
@@ -396,10 +582,17 @@ namespace Ward
                 {
                     using (var stream = new MemoryStream(Convert.FromBase64String(parts[1])))
                     using (var decoded = Image.FromStream(stream))
-                        window.SetPairing(new Bitmap(decoded), parts[2], parts[3]);
+                        window.SetPairing(new Bitmap(decoded), parts[2], parts[3], Seconds(parts, 4));
                 }
                 catch (FormatException) { }
                 catch (ArgumentException) { }
+            }
+            else if (kind == "code" && parts.Length >= 3) window.SetCode(parts[1], Seconds(parts, 2));
+            else if (kind == "logfile" && parts.Length >= 2) window.SetLogFile(parts[1]);
+            else if (kind == "exe" && parts.Length >= 2)
+            {
+                Autostart.SetExe(parts[1]);
+                ShowAutostart();
             }
             else if (kind == "phones")
             {

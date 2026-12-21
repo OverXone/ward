@@ -42,6 +42,36 @@ describe("HostKeeper", () => {
     return { net, log, keeper };
   }
 
+  it("at Windows start, waits a while for the usual address before taking another", () => {
+    const run = (after: NodeJS.Dict<os.NetworkInterfaceInfo[]>) => {
+      const net = { ifaces: {} as NodeJS.Dict<os.NetworkInterfaceInfo[]> };
+      const log: string[] = [];
+      const keeper = new HostKeeper({
+        last: () => "192.168.1.20",
+        graceMs: 30_000,
+        ifaces: () => net.ifaces,
+        start: (h) => log.push(`start ${h}`),
+        stop: () => log.push("stop"),
+        onWaiting: () => log.push("waiting"),
+        onNever: () => log.push("never"),
+        pollMs: 1000,
+      });
+      keeper.begin();
+      vi.advanceTimersByTime(3000);
+      net.ifaces = OTHER;
+      vi.advanceTimersByTime(3000);
+      expect(log).toEqual([]);
+      net.ifaces = after;
+      vi.advanceTimersByTime(1000);
+      const soon = [...log];
+      vi.advanceTimersByTime(30_000);
+      keeper.end();
+      return { soon, log };
+    };
+    expect(run(HOME)).toEqual({ soon: ["start 192.168.1.20"], log: ["start 192.168.1.20"] });
+    expect(run(OTHER)).toEqual({ soon: [], log: ["start 192.168.7.5"] });
+  });
+
   it("waits for the network instead of giving up, and says so once", () => {
     const { net, log, keeper } = setup({});
     vi.advanceTimersByTime(3000);
