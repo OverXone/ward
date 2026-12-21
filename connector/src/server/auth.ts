@@ -40,6 +40,9 @@ export function formatCode(code: string): string {
   return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
+/** How long a pairing code works. */
+export const CODE_TTL_MS = 5 * 60_000;
+
 export interface PairingOptions {
   ttlMs?: number;
   maxAttempts?: number;
@@ -63,7 +66,7 @@ export class Pairing {
   private readonly onBurned: () => void;
 
   constructor(opts: PairingOptions = {}) {
-    this.ttlMs = opts.ttlMs ?? 5 * 60_000;
+    this.ttlMs = opts.ttlMs ?? CODE_TTL_MS;
     this.maxAttempts = opts.maxAttempts ?? 5;
     this.now = opts.now ?? Date.now;
     this.onBurned = opts.onBurned ?? (() => {});

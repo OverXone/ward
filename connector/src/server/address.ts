@@ -43,8 +43,14 @@ export interface HostKeeperOptions {
   onWaiting: (problem: string) => void;
   /** No address will do (a --host that isn't a LAN address). */
   onNever: (problem: string) => void;
+  /**
+   * Started together with Windows, adapters come up one by one: for this long, only the address Ward
+   * had last time will do, so it doesn't settle on another adapter just before the Wi-Fi is there.
+   */
+  graceMs?: number;
   ifaces?: () => Interfaces;
   pollMs?: number;
+  now?: () => number;
 }
 
 export const HOST_POLL_MS = 5000;
@@ -57,11 +63,13 @@ export class HostKeeper {
   private missing = 0;
   private told = false;
   private timer: NodeJS.Timeout | null = null;
+  private graceUntil = 0;
 
   constructor(private readonly opts: HostKeeperOptions) {}
 
   begin(): void {
     if (this.timer) return;
+    this.graceUntil = this.now() + (this.opts.graceMs ?? 0);
     this.timer = setInterval(() => this.check(), this.opts.pollMs ?? HOST_POLL_MS);
     this.check();
   }
@@ -78,6 +86,10 @@ export class HostKeeper {
     this.opts.stop();
   }
 
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
   private check(): void {
     const ifaces = (this.opts.ifaces ?? os.networkInterfaces)();
     if (this.host !== null) {
@@ -88,6 +100,8 @@ export class HostKeeper {
       if (++this.missing < MISSING_CHECKS) return;
     }
     const choice = chooseHost({ wanted: this.opts.wanted, last: this.opts.last(), ifaces });
+    const early = this.host === null && this.now() < this.graceUntil;
+    if (early && ("host" in choice ? this.opts.last() !== null && choice.host !== this.opts.last() && !this.opts.wanted : !choice.never)) return;
     if ("host" in choice) {
       if (this.host !== null) this.opts.stop();
       this.host = choice.host;

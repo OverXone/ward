@@ -4,7 +4,7 @@
  *   ward                 run the LAN server for the phone
  *   ward --events        test mode: print LCU events, no server
  *
- * Options: --host <lan-ip>  --port <n>  --league-dir <path>  --no-update-check  --all  --dump  --help
+ * Options: --host <lan-ip>  --port <n>  --league-dir <path>  --minimized  --no-update-check  --all  --dump  --help
  *
  * Ward.exe is a Windows app (no console): it runs the phone server and the League connection, and
  * the Ward tray helper (tray/WardTray.cs) draws the tray icon and the Ward window. Starting it again
@@ -25,10 +25,11 @@ import { connectToInstance, ControlServer } from "./instance";
 import { LcuManager } from "./lcu/manager";
 import { Loadout } from "./loadout";
 import { addSecret, log, setLogSink } from "./log";
+import { LogFile } from "./log-file";
 import { WATCHED_URIS, Store } from "./state/store";
 import { HostKeeper } from "./server/address";
 import { staticFiles } from "./server/assets";
-import { FailureLimiter, formatCode, Pairing } from "./server/auth";
+import { CODE_TTL_MS, FailureLimiter, formatCode, Pairing } from "./server/auth";
 import { defaultDataDir, Devices, type Phone } from "./server/devices";
 import { createHttpServer, expectedHost } from "./server/http";
 import { lanCandidates } from "./server/net";
@@ -44,6 +45,12 @@ const DEFAULT_PORT = 47800;
 const HIDE_AFTER_PAIRING_MS = 2500;
 /** When a remembered phone connects while the window Ward opened at start is up, it hides after this. */
 const HIDE_AFTER_CONNECT_MS = 1500;
+/** The window's code is replaced a moment before it stops working. */
+const RENEW_CODE_MS = CODE_TTL_MS - 5000;
+/** After too many wrong codes the next one takes this long, so guessing on stays hopeless. */
+const RENEW_BURNED_MS = 10_000;
+/** Started with Windows: how long to wait for the usual network address before taking another. */
+const BOOT_GRACE_MS = 30_000;
 
 const HELP = `Ward ${VERSION}: control the League client from your phone (same Wi-Fi).
 
@@ -55,6 +62,7 @@ Usage: ward [options]
   --host <ip>         LAN IPv4 to listen on (default: auto-detected Wi-Fi/Ethernet address)
   --port <n>          Port to listen on (default ${DEFAULT_PORT})
   --league-dir <dir>  Use only the lockfile in this folder (skip process detection)
+  --minimized         Start in the tray, without the window (once a phone is paired; Ward.exe only)
   --no-update-check   Don't check GitHub for a newer Ward (Ward.exe only)
   -h, --help          Show this help
 `;
@@ -114,6 +122,8 @@ interface ServerOptions {
   port: number;
   leagueDir?: string;
   updates: boolean;
+  /** Started with Windows: no window (unless there's no phone yet), and the network may still be coming up. */
+  minimized: boolean;
 }
 
 interface ServerHooks {
@@ -122,6 +132,8 @@ interface ServerHooks {
   onPaired(): void;
   /** A paired phone connected (its Ward page opened, or it reconnected by itself). */
   onPhoneOnline(): void;
+  /** Wrong guesses used up the pairing code. */
+  onCodeBurned(): void;
   /** "update" typed in the window. */
   update(out: Out): void;
   /** This PC doesn't have the address the server was started on (anymore). */
@@ -141,6 +153,8 @@ interface WardServer {
   phase(): string | null;
   /** For the Ward app window: a fresh QR link and pairing code (the old ones stop working). */
   newPairing(): { url: string; base: string; code: string };
+  /** Only a fresh pairing code; the QR code on screen keeps working. */
+  newCode(): string;
   phones(): readonly Phone[];
   /** Other LAN addresses, and a note if remembered phones must scan again (shown once). */
   notes(): string[];
@@ -157,7 +171,10 @@ function startServer(opts: ServerOptions, lanHost: string, hooks: ServerHooks): 
   const others = lanCandidates().map((c) => `${c.address} (${c.name})`).filter((s) => !s.startsWith(lanHost + " "));
 
   const pairing = new Pairing({
-    onBurned: () => log.warn("Too many wrong pairing codes, so the code stopped working. Click New QR code (or press Enter) for a new one."),
+    onBurned: () => {
+      log.warn("Too many wrong pairing codes, so the code stopped working.");
+      hooks.onCodeBurned();
+    },
   });
   const base = `http://${lanHost}:${opts.port}`;
   const newTicket = () => {
@@ -349,6 +366,7 @@ function startServer(opts: ServerOptions, lanHost: string, hooks: ServerHooks): 
     stop,
     phase: () => store.state.phase,
     newPairing,
+    newCode: () => formatCode(pairing.issue()),
     phones: () => devices.list(),
     notes,
     startLeague,
@@ -360,6 +378,7 @@ function keepServer(opts: ServerOptions, on: { start(host: string): void; stop()
   let last = new Devices({ file: phonesFile() }).previousAddress?.split(":")[0] ?? null;
   return new HostKeeper({
     wanted: opts.host,
+    graceMs: opts.minimized ? BOOT_GRACE_MS : 0,
     last: () => last,
     start: (host) => {
       last = host;
@@ -386,6 +405,7 @@ function runInConsole(opts: ServerOptions): void {
     footer: 'Keep this window open while you play. Type "phones" to list phones, Ctrl+C to quit.',
     onPaired: () => {},
     onPhoneOnline: () => {},
+    onCodeBurned: () => log.plain("  Press Enter for a new code."),
     update: (out) => out.plain("\n  Updating only works in Ward.exe. From source, use git pull.\n"),
     onAddressLost: () => keeper.lost(),
     quit: shutdown,
@@ -468,7 +488,14 @@ async function runApp(opts: ServerOptions): Promise<void> {
   if (!started) process.exit(1); // nothing could show Ward; don't run invisibly
   const tray = started;
   tray.title(`Ward ${VERSION}`);
-  setLogSink((text) => tray.log(text.split("\n").map((l) => l.trim()).join("\n")));
+  const logFile = new LogFile(dataDir);
+  setLogSink((text) => {
+    tray.log(text.split("\n").map((l) => l.trim()).join("\n"));
+    logFile.write(text);
+  });
+  tray.logFile(logFile.file);
+  tray.exe(exe);
+  log.info(`Ward ${VERSION} started.`);
 
   // Everything the tray and window can ask for is set up before anything that takes time or can
   // fail (the network, the update check), so Ward can always be opened and quit.
@@ -502,7 +529,7 @@ async function runApp(opts: ServerOptions): Promise<void> {
   };
 
   /** The window is up because Ward started (not because the user opened it), and nothing hid it yet. */
-  let shownAtStart = true;
+  let shownAtStart = !opts.minimized || !new Devices({ file: phonesFile() }).list().length;
   let connectHide: NodeJS.Timeout | null = null;
   let toldAboutTray = false;
 
@@ -522,6 +549,23 @@ async function runApp(opts: ServerOptions): Promise<void> {
     onCantRestart: exitWithError,
   });
 
+  // While the window is open its code always works: it's replaced before it runs out. The QR code has
+  // no end, so it stays (someone may just be scanning it). With the window closed the code just
+  // runs out, and opening the window makes a new one.
+  let windowOpen = shownAtStart;
+  let codeTimer: NodeJS.Timeout | null = null;
+  const renewCodeIn = (ms: number) => {
+    if (codeTimer) clearTimeout(codeTimer);
+    codeTimer = setTimeout(() => {
+      codeTimer = null;
+      if (windowOpen) renewCode();
+    }, ms);
+  };
+  const renewCode = () => {
+    if (leaving || dying || !server) return;
+    tray.code(server.newCode(), RENEW_CODE_MS / 1000);
+    renewCodeIn(RENEW_CODE_MS);
+  };
   const sendPairing = async () => {
     if (!server) {
       if (!tray.hasWindow && !dying) tray.notify("Ward isn't ready yet", "It's waiting for this PC's network. Phones can connect once it's up.");
@@ -530,12 +574,13 @@ async function runApp(opts: ServerOptions): Promise<void> {
     const p = server.newPairing();
     if (!tray.hasWindow) {
       // No Ward window (the helper was blocked, e.g. by antivirus): give the code in a notification.
-      log.warn(`Ward's window couldn't open. To pair a phone, open ${p.base} on it and enter ${p.code}.`);
+      log.warn(`Ward's window couldn't open. To pair a phone, open ${p.base} on it and enter the code from the notification.`);
       tray.notify(`Pairing code ${p.code}`, `Ward's window couldn't open. On your phone, open ${p.base} and enter the code. Click the Ward icon for a new code.`);
       return;
     }
     const png = await QRCode.toBuffer(p.url, { type: "png", margin: 2, scale: 1, errorCorrectionLevel: "L" });
-    tray.pairing(png, p.base, p.code);
+    tray.pairing(png, p.base, p.code, RENEW_CODE_MS / 1000);
+    renewCodeIn(RENEW_CODE_MS);
   };
   const sendPhones = () => {
     if (server) tray.phones(server.phones().map((p) => ({ name: p.name, lastUsed: ago(p.lastSeenAt) })));
@@ -543,11 +588,14 @@ async function runApp(opts: ServerOptions): Promise<void> {
   const showWindow = () => {
     if (!tray.hasWindow) return void sendPairing();
     shownAtStart = false; // the user asked for it: a phone connecting doesn't hide it
+    windowOpen = true;
+    if (!codeTimer) renewCode();
     sendPhones();
     tray.show();
   };
   const hideToTray = (text: string) => {
     if (leaving || dying) return;
+    windowOpen = false;
     tray.hide();
     toldAboutTray = true;
     tray.notify("Ward is running in the tray", text);
@@ -575,6 +623,11 @@ async function runApp(opts: ServerOptions): Promise<void> {
         hideToTray("Your phone is connected. Click the Ward icon to open the window again.");
       }, HIDE_AFTER_CONNECT_MS);
     },
+    onCodeBurned: () => {
+      if (!tray.hasWindow) return;
+      tray.code("", RENEW_BURNED_MS / 1000);
+      renewCodeIn(RENEW_BURNED_MS);
+    },
     update: (out) => void updater.now(out),
     onAddressLost: () => keeper.lost(),
     quit: shutdown,
@@ -590,7 +643,8 @@ async function runApp(opts: ServerOptions): Promise<void> {
       const moved = listenedOn !== null && listenedOn !== host;
       listenedOn = host;
       void s.listening.then(async () => {
-        await sendPairing();
+        // Without a window that's a notification: not at every Windows start once phones are paired.
+        if (tray.hasWindow || !opts.minimized || !s.phones().length) await sendPairing();
         sendPhones();
         for (const note of s.notes()) log.info(note);
         s.startLeague();
@@ -616,13 +670,14 @@ async function runApp(opts: ServerOptions): Promise<void> {
   tray.on("gone", shutdown);
   tray.on("closed", () => {
     shownAtStart = false;
+    windowOpen = false;
     if (dying) return shutdown();
     if (toldAboutTray) return;
     toldAboutTray = true;
     tray.notify("Ward is still running", "It keeps your phone connected. Click the Ward icon to open it, or right-click it to quit.");
   });
   process.on("SIGTERM", shutdown);
-  tray.show();
+  if (shownAtStart) tray.show();
   windowReady = true;
   for (const fn of beforeReady.splice(0)) fn();
 
@@ -644,6 +699,7 @@ async function main(): Promise<void> {
         port: { type: "string" },
         "league-dir": { type: "string" },
         "no-update-check": { type: "boolean" },
+        minimized: { type: "boolean" },
         // Passed by Ward 0.4.x when it restarts after updating; ignored now (and accepted so
         // that restart works). --no-tray and --attach were 0.4.x options too.
         background: { type: "boolean" },
@@ -679,6 +735,7 @@ async function main(): Promise<void> {
     port,
     leagueDir,
     updates: sea.isSea() && !values["no-update-check"],
+    minimized: sea.isSea() && !!values.minimized,
   };
 
   // Ward.exe is a Windows app with its own window; run from source, Ward is a console program.

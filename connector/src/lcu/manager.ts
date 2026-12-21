@@ -1,7 +1,7 @@
 /**
  * Keeps a connection to the League client alive across client start/close/restart.
  *
- * searching  → poll discovery every POLL_MS
+ * searching  → poll discovery every POLL_MS (see pollingDiscover)
  * connecting → credentials found, opening the websocket
  * connected  → emits "connected" with an LcuHttp; on socket close emits "disconnected"
  *              and goes back to searching (port + password change on every client launch).
@@ -10,7 +10,7 @@
 import { EventEmitter } from "node:events";
 import { addSecret, log, removeSecret } from "../log";
 import type { LcuStatus } from "../shared/phone-api";
-import { discover, type DiscoveryOptions, type DiscoveryResult, type LcuCredentials } from "./discovery";
+import { pollingDiscover, type DiscoveryOptions, type DiscoveryResult, type LcuCredentials } from "./discovery";
 import { LcuHttp } from "./http";
 import { LcuSocket, type LcuEvent } from "./socket";
 
@@ -55,8 +55,9 @@ export class LcuManager extends EventEmitter {
   }
 
   private async loop(): Promise<void> {
+    const discover = pollingDiscover(this.opts);
     while (!this.stopped) {
-      const result = await discover(this.opts).catch(
+      const result = await discover().catch(
         (e: Error): DiscoveryResult => ({ credentials: null, notes: [`discovery error: ${e.message}`] }),
       );
       // Only report discovery notes when they change, to keep the console quiet while polling.
