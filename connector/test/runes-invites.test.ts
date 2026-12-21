@@ -5,7 +5,7 @@ import { Handles } from "../src/handles";
 import type { LcuHttp } from "../src/lcu/http";
 import { Loadout, type RuneRecommendation } from "../src/loadout";
 import { deriveInvitations, deriveRunes, Store, URI } from "../src/state/store";
-import { expectError, fakeLcu, ok, type Route } from "./fake-lcu";
+import { expectError, fakeLcu, fakeReads, ok, type Route } from "./fake-lcu";
 import { draftSession } from "./fixtures/sessions";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -447,7 +447,7 @@ describe("store: runes and invitations", () => {
   it("re-reads invitations every 5 s in case League sends no event for them", async () => {
     vi.useFakeTimers();
     const answers: Record<string, unknown> = { [URI.phase]: "None", [URI.invitations]: [] };
-    const http = { getOrNull: async (p: string) => answers[p] ?? null } as unknown as LcuHttp;
+    const http = fakeReads((p) => answers[p] ?? null);
     const store = new Store();
     store.setLcuStatus("connected");
     store.attach(http);
@@ -467,7 +467,7 @@ describe("store: runes and invitations", () => {
       "/lol-summoner/v1/summoners/7": { gameName: "DuoPartner" },
       "/lol-game-queues/v1/queues/440": { description: "Ranked Flex" },
     };
-    const http = { getOrNull: async (p: string) => answers[p] ?? null } as unknown as LcuHttp;
+    const http = fakeReads((p) => answers[p] ?? null);
     const store = new Store();
     store.setLcuStatus("connected");
     store.attach(http);
@@ -488,7 +488,7 @@ describe("store: runes and invitations", () => {
 
   it("follows /currentpage events, which the live client sends without a /pages event", async () => {
     const answers: Record<string, unknown> = { [URI.phase]: "ChampSelect", [URI.runePages]: PAGES, [URI.currentRunePage]: PAGES[2] };
-    const http = { getOrNull: async (p: string) => answers[p] ?? null } as unknown as LcuHttp;
+    const http = fakeReads((p) => answers[p] ?? null);
     const store = new Store();
     store.setLcuStatus("connected");
     store.attach(http);

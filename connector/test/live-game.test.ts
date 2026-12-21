@@ -2,9 +2,9 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import selfsigned from "selfsigned";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LcuHttp } from "../src/lcu/http";
 import { EVENTDATA_PATH, LiveGameWatch, hasStarted, liveGamePort, probeLiveGame, type GameProbe } from "../src/live-game";
 import { Store, URI } from "../src/state/store";
+import { fakeReads } from "./fake-lcu";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -107,7 +107,7 @@ describe("live game probe", () => {
 
 describe("store game stage", () => {
   function lcu(phase: string) {
-    return { async getOrNull(path: string) { return path === URI.phase ? phase : null; } } as unknown as LcuHttp;
+    return fakeReads((path) => (path === URI.phase ? phase : null));
   }
 
   it("shows the loading screen during InProgress until the game has loaded", async () => {

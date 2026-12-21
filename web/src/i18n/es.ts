@@ -442,6 +442,7 @@ export const esServer: Record<MsgCode, Template> = {
   actionGone: "Esa acción ya no existe",
   notYourTurn: "No es tu turno",
   selectFirst: "Elige antes un campeón",
+  hoverChanged: "Tu campeón cambió justo antes de confirmarlo. Compruébalo y confirma otra vez.",
   lockFailed: "League no ha aceptado la confirmación. Confírmalo en tu PC.",
   spellsSame: "Elige dos hechizos distintos",
   smiteRequired: "Los junglas tienen que llevar Castigo",

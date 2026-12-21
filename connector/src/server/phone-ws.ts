@@ -3,13 +3,16 @@
  *
  * Handshake checks: private source IP, exact Host, exact Origin, path /ws.
  * Then the first frame must be {"type":"auth","token":"..."} within 3 s.
+ * Only a few sockets may wait for that at a time, so a device that never signs in can't pile them up.
+ * Signed-in phones get a small "ping" message regularly: a browser can't see websocket pings, and
+ * without any message it can't tell a quiet connection from a dead one.
  * Close code 4003 = bad or removed key (UI should re-pair), 4001 = auth timeout.
  */
 
 import type http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import type { PhoneState, ServerMessage } from "../shared/phone-api";
+import { PING_EVERY_MS, type PhoneState, type ServerMessage } from "../shared/phone-api";
 import type { Store } from "../state/store";
 import type { FailureLimiter } from "./auth";
 import type { Devices } from "./devices";
@@ -17,7 +20,9 @@ import { isPrivateIPv4, normalizeRemote } from "./net";
 
 const AUTH_TIMEOUT_MS = 3000;
 const MAX_CLIENTS = 8;
-const HEARTBEAT_MS = 20_000;
+/** Sockets that haven't signed in yet: per address, and in all. */
+const MAX_WAITING_PER_IP = 4;
+const MAX_WAITING = 32;
 
 export interface PhoneSocketDeps {
   host: string; // "ip:port"
@@ -26,6 +31,8 @@ export interface PhoneSocketDeps {
   store: Store;
   /** A paired phone signed in on the socket (its page opened or reconnected). */
   onOnline?: (phone: { id: string; name: string }) => void;
+  /** Tests only. */
+  heartbeatMs?: number;
 }
 
 function reject(socket: Duplex, status: string): void {
@@ -47,6 +54,9 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
   let lastLeft: number | null = null;
   const alive = new WeakMap<WebSocket, boolean>();
   const phoneOf = new WeakMap<WebSocket, string>();
+  /** Address of every socket that hasn't signed in yet. */
+  const waiting = new Map<WebSocket, string>();
+  const waitingFrom = (ip: string) => [...waiting.values()].filter((w) => w === ip).length;
 
   // A phone removed in the Ward window (or that unpaired itself) loses its live connection too.
   const onRemoved = (ids: string[]) => {
@@ -60,6 +70,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
     if (req.headers.host !== deps.host || req.headers.origin !== `http://${deps.host}`) return reject(socket, "403 Forbidden");
     if (req.url !== "/ws") return reject(socket, "404 Not Found");
     if (deps.limiter.isLocked(ip)) return reject(socket, "429 Too Many Requests");
+    if (waiting.size >= MAX_WAITING || waitingFrom(ip) >= MAX_WAITING_PER_IP) return reject(socket, "429 Too Many Requests");
     wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, ip));
   });
 
@@ -69,6 +80,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
 
   function onConnection(ws: WebSocket, ip: string): void {
     let authed = false;
+    waiting.set(ws, ip);
     const timer = setTimeout(() => ws.close(4001, "auth timeout"), AUTH_TIMEOUT_MS);
     alive.set(ws, true);
     ws.on("pong", () => alive.set(ws, true));
@@ -87,6 +99,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
         phoneOf.set(ws, phone.id);
         if (clients.size >= MAX_CLIENTS) return ws.close(4029, "too many clients");
         authed = true;
+        waiting.delete(ws);
         deps.limiter.succeed(ip);
         clients.add(ws);
         send(ws, { type: "state", state: deps.store.state });
@@ -100,6 +113,7 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
 
     ws.on("close", () => {
       clearTimeout(timer);
+      waiting.delete(ws);
       if (clients.delete(ws)) lastLeft = Date.now();
     });
     ws.on("error", () => ws.terminate());
@@ -128,8 +142,9 @@ export function attachPhoneSocket(server: http.Server, deps: PhoneSocketDeps): P
       }
       alive.set(ws, false);
       ws.ping();
+      if (clients.has(ws)) send(ws, { type: "ping" });
     }
-  }, HEARTBEAT_MS);
+  }, deps.heartbeatMs ?? PING_EVERY_MS);
 
   return {
     count: () => clients.size,

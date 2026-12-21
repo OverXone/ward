@@ -25,6 +25,8 @@ const GAME_PHASES: ReadonlySet<string> = new Set(["GameStart", "InProgress"]);
 const POST_GAME_PHASES: ReadonlySet<string> = new Set(["PreEndOfGame", "EndOfGame"]);
 /** How often the end-of-game data is read again while League hasn't sent all of it. */
 const POST_GAME_POLL_MS = 2500;
+/** How many full reads in a row are repeated because League left some of it unanswered. */
+const MAX_MISSED_READS = 5;
 
 export const URI = {
   phase: "/lol-gameflow/v1/gameflow-phase",
@@ -243,10 +245,22 @@ export function deriveLobby(
     roles: [roleOf(lobby.localMember?.firstPositionPreference), roleOf(lobby.localMember?.secondPositionPreference)],
     needsSlots: !!lobby.gameConfig?.showQuickPlaySlotSelection,
     partyIssue: partyIssue(lobby),
+    partyIssueStops: partyIssueStops(lobby),
   };
 }
 
 const REAL_ROLES: ReadonlySet<Role> = new Set(["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]);
+
+const FLEX_QUEUE_ID = 440;
+const rolesRestricted = (lobby: RawLobby) =>
+  (Array.isArray(lobby.restrictions) ? lobby.restrictions : []).some(
+    (r) => typeof r?.restrictionCode === "string" && /PartyPositionCoverage/.test(r.restrictionCode),
+  );
+
+/** Whether partyIssue surely stops the queue: League says so, or it's Ranked Flex, where that was seen. */
+export function partyIssueStops(lobby: RawLobby): boolean {
+  return partyIssue(lobby) !== null && (rolesRestricted(lobby) || lobby.gameConfig?.queueId === FLEX_QUEUE_ID);
+}
 
 /**
  * Live client, 2026-12-01 (Ranked Flex): two players with Jungle first gave the lobby restriction
@@ -254,15 +268,15 @@ const REAL_ROLES: ReadonlySet<Role> = new Set(["TOP", "JUNGLE", "MIDDLE", "BOTTO
  * failed with GATEKEEPER_RESTRICTED and the PC said primary selections must be unique.
  */
 export function partyIssue(lobby: RawLobby): Msg | null {
-  const codes = (Array.isArray(lobby.restrictions) ? lobby.restrictions : []).map((r) =>
-    typeof r?.restrictionCode === "string" ? r.restrictionCode : "",
-  );
+  const restricted = rolesRestricted(lobby);
+  // Modes without roles (ARAM) may still carry everyone's old choice.
+  if (!restricted && !lobby.gameConfig?.showPositionSelector) return null;
   const members = Array.isArray(lobby.members) ? lobby.members : [];
   const firsts = members.map((m) => roleOf((m as { firstPositionPreference?: unknown } | null)?.firstPositionPreference));
   const mine = roleOf(lobby.localMember?.firstPositionPreference);
   const doubled = firsts.find((r, i) => REAL_ROLES.has(r) && firsts.indexOf(r) !== i);
   if (doubled) return { code: doubled === mine ? "partySameRoleMine" : "partySameRoleOthers", params: { role: doubled } };
-  if (codes.some((c) => /PartyPositionCoverage/.test(c))) return { code: "partyRolesDontFit" };
+  if (restricted) return { code: "partyRolesDontFit" };
   return null;
 }
 
@@ -416,6 +430,8 @@ export class Store extends EventEmitter {
   /** The last delay read from each search endpoint: a left-over answer repeats it exactly. */
   private penaltyReadings = new Map<Key, number>();
   private penaltyTimer: NodeJS.Timeout | null = null;
+  /** Full reads in a row that League didn't answer completely. */
+  private missedReads = 0;
   private readonly now: () => number;
   private autoAccept = false;
   private prepicks: Prepicks = emptyPrepicks();
@@ -443,6 +459,10 @@ export class Store extends EventEmitter {
 
   /** Shown on the phone (the setting itself lives in prepicks.ts). */
   setAutoLock(view: AutoLockView): void {
+    // prepicks.ts calls this after every change here. Recomputing for nothing would make another
+    // change (the turn timer moved a millisecond), and the two would keep each other going.
+    const now = this.autoLock;
+    if (view.pick === now.pick && view.ban === now.ban && view.skipped === now.skipped && view.armed === now.armed) return;
     this.autoLock = view;
     this.recompute();
   }
@@ -635,19 +655,22 @@ export class Store extends EventEmitter {
     if (!http) return;
     const before = new Map(this.versions);
     const entries = await Promise.all(
-      (Object.keys(URI) as Key[]).map(async (k) => [k, await http.getOrNull(URI[k])] as const),
+      (Object.keys(URI) as Key[]).map(async (k) => [k, await http.read(URI[k])] as const),
     );
     if (http !== this.http) return; // reconnected meanwhile
     // Skip anything a live event updated while these requests were in flight: the event is newer.
-    for (const [k, v] of entries) if ((this.versions.get(k) ?? 0) === (before.get(k) ?? 0)) this.applyFetched(k, v);
+    // One that League didn't answer (a timeout) keeps its value and is read again below.
+    for (const [k, r] of entries) if (r.answered && (this.versions.get(k) ?? 0) === (before.get(k) ?? 0)) this.applyFetched(k, r.value);
     this.recompute();
     this.checkChampionLists();
     if (!this.locale) void this.readLocale(http);
 
     if (this.snapshotRetry) clearTimeout(this.snapshotRetry);
     this.snapshotRetry = null;
-    if (this.raw.phase === null) {
-      // gameflow plugin not loaded yet (client still booting)
+    const missed = entries.some(([, r]) => !r.answered);
+    this.missedReads = missed ? this.missedReads + 1 : 0;
+    // No phase: the gameflow plugin isn't loaded yet (client still booting).
+    if (this.raw.phase === null || (missed && this.missedReads <= MAX_MISSED_READS)) {
       this.snapshotRetry = setTimeout(() => void this.refreshAll(), 3000);
     }
   }

@@ -77,6 +77,7 @@ export const MESSAGES = {
   actionGone: "That action no longer exists",
   notYourTurn: "It's not your turn",
   selectFirst: "Select a champion first",
+  hoverChanged: "Your champion changed just before you locked in. Check it and lock in again.",
   lockFailed: "League didn't accept the lock-in. Lock in on your PC.",
   spellsSame: "Pick two different spells",
   smiteRequired: "Junglers have to take Smite",

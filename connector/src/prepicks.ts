@@ -176,10 +176,16 @@ export interface PrepickerOptions {
   /** Hovers a champion on my current pick or ban (the phone's hover action, with all its checks). */
   hover: (championId: number) => Promise<void>;
   /** Locks in my current pick or ban (the phone's lock action, with all its checks). */
-  lock?: () => Promise<void>;
+  lock?: (championId: number) => Promise<void>;
   /** Defaults to AUTO_LOCK_BEFORE_MS (tests). */
   lockBeforeMs?: number;
 }
+
+const RETRY_MS = 1000;
+const MAX_MISSES = 3;
+/** The action failed because League didn't answer, not because it refused (see ActionError). */
+const NO_ANSWER: ReadonlySet<string> = new Set<MsgCode>(["lcuUnreachable", "lcuNotConnected", "notInChampSelect"]);
+const noAnswer = (e: unknown) => NO_ANSWER.has((e as { msg?: { code?: string } | null }).msg?.code ?? "");
 
 export class Prepicker {
   private lists: Prepicks;
@@ -193,6 +199,9 @@ export class Prepicker {
   /** Auto-lock turned off for this champ select. */
   private skipped = false;
   private lockTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  /** Hovers League didn't answer, per action and stage. */
+  private misses = new Map<string, number>();
   /** Actions Ward already tried to lock in (never twice: a refusal leaves it to me). */
   private lockTried = new Set<number>();
   private readonly onChange = () => void this.check();
@@ -237,6 +246,7 @@ export class Prepicker {
 
   close(): void {
     this.cancelLock();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     this.opts.store.off("change", this.onChange);
   }
 
@@ -274,6 +284,7 @@ export class Prepicker {
       this.handled.clear();
       this.ours.clear();
       this.lockTried.clear();
+      this.misses.clear();
       this.skipped = false;
       return;
     }
@@ -305,8 +316,22 @@ export class Prepicker {
         return;
       } catch (e) {
         log.info(`Pre-${type}: champion ${id} not hovered (${(e as Error).message})`);
+        // League didn't answer, which says nothing about this champion: the same one again in a moment.
+        if (noAnswer(e) && this.tryAgain(stage)) return;
       }
     }
+  }
+
+  /** Lets a stage be tried once more in a moment; false after MAX_MISSES. */
+  private tryAgain(stage: string): boolean {
+    const n = (this.misses.get(stage) ?? 0) + 1;
+    this.misses.set(stage, n);
+    if (n > MAX_MISSES) return false;
+    this.handled.delete(stage);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => void this.check(), RETRY_MS);
+    this.retryTimer.unref?.();
+    return true;
   }
 
   /** Ward's own hover on this action is now banned or taken: try the next one. Mine are never replaced. */
@@ -355,7 +380,7 @@ export class Prepicker {
     this.lockTried.add(actionId);
     this.publishAutoLock(false);
     try {
-      await this.opts.lock();
+      await this.opts.lock(championId);
       log.info(`Auto-lock: ${action.type === "ban" ? "banned" : "locked in"} champion ${championId}`);
     } catch (e) {
       log.warn(`Auto-lock: champion ${championId} not locked (${(e as Error).message})`);

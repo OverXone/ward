@@ -13,5 +13,5 @@
     "types": ["vite/client"],
     "paths": { "@shared/*": ["../connector/src/shared/*"] }
   },
-  "include": ["src/**/*.ts", "src/**/*.vue"]
+  "include": ["src/**/*.ts", "src/**/*.vue", "test/**/*.ts"]
 }

@@ -5,7 +5,7 @@ import { Handles } from "../src/handles";
 import type { LcuHttp } from "../src/lcu/http";
 import { derivePostGame, honorsLeft, postGameChatMembers, type RawBallot, type RawEog } from "../src/post-game";
 import { Store, URI } from "../src/state/store";
-import { expectError, fakeLcu, ok, type Route } from "./fake-lcu";
+import { expectError, fakeLcu, fakeReads, ok, type Route } from "./fake-lcu";
 
 const GAME = 8079582799;
 
@@ -238,7 +238,7 @@ describe("store end-of-game state", () => {
 
   it("shows the end-of-game screen with honor during the vote, and keeps the honor count across votes", async () => {
     const answers: Record<string, unknown> = { [URI.phase]: "PreEndOfGame", [URI.eog]: eog(), [URI.ballot]: ballot(), [URI.mastery]: MASTERY };
-    const http = { getOrNull: async (path: string) => answers[path] ?? null } as unknown as LcuHttp;
+    const http = fakeReads((path) => answers[path] ?? null);
     const store = new Store();
     store.setLcuStatus("connected");
     store.attach(http);
@@ -261,7 +261,7 @@ describe("store end-of-game state", () => {
 
   it("never shows the last game's stats when the next game ends (League keeps serving them)", async () => {
     const answers: Record<string, unknown> = { [URI.phase]: "Lobby", [URI.eog]: eog() };
-    const http = { getOrNull: async (path: string) => answers[path] ?? null } as unknown as LcuHttp;
+    const http = fakeReads((path) => answers[path] ?? null);
     const store = new Store();
     store.setLcuStatus("connected");
     store.attach(http);

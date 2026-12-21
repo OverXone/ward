@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { parseCommandLine, parseLockfile } from "../src/lcu/discovery";
+import { powershellPath, system32 } from "../src/windows";
+
+describe("system32", () => {
+  it("gives full paths, so a program lying next to Ward.exe never runs instead", () => {
+    expect(system32("tasklist.exe")).toMatch(/^[A-Z]:\\.*\\System32\\tasklist\.exe$/i);
+    expect(powershellPath()).toMatch(/^[A-Z]:\\.*\\powershell\.exe$/i);
+  });
+});
 
 describe("parseCommandLine", () => {
   it("reads port and token from LeagueClientUx.exe's quoted arguments", () => {

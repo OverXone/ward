@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { friendlyLcuError, runAction, type ActionName } from "../src/actions";
+import { friendlyLcuError, runAction, waitCompleted, type ActionName } from "../src/actions";
 import { english, type Msg } from "../src/shared/messages";
 import type { LcuHttp } from "../src/lcu/http";
 import { expectError, fakeLcu, ok, type Route } from "./fake-lcu";
@@ -145,6 +145,25 @@ describe("champ select", () => {
     }));
     await run("champ-select/lock", {}, lcu.http);
     expect(lcu.writes()).toEqual([{ method: "PATCH", path, body: { championId: 222, completed: true } }]);
+  });
+
+  it("only locks the champion the phone shows", async () => {
+    const { lcu } = lockSetup(222, (mine) => ({
+      [`PATCH /lol-champ-select/v1/session/actions/${mine.id}`]: () => ((mine.completed = true), { status: 204 }),
+    }));
+    await expectError(run("champ-select/lock", { championId: 103 }, lcu.http), 409, /changed/);
+    expect(lcu.writes()).toHaveLength(0);
+    await run("champ-select/lock", { championId: 222 }, lcu.http);
+    expect(lcu.writes()).toHaveLength(1);
+  });
+
+  it("doesn't take an unanswered check for a lock", async () => {
+    let checks = 0;
+    const http = { read: async () => (++checks < 3 ? { answered: false, value: null } : { answered: true, value: { actions: [[{ id: 7, completed: true }]] } }) };
+    expect(await waitCompleted(http as unknown as LcuHttp, 7, 5, 0)).toBe(true);
+    expect(checks).toBe(3);
+    const silent = { read: async () => ({ answered: false, value: null }) };
+    expect(await waitCompleted(silent as unknown as LcuHttp, 7, 3, 0)).toBe(false);
   });
 
   it("falls back to POST /complete when the PATCH doesn't lock", async () => {

@@ -18,6 +18,10 @@ import type { PhoneState } from "./shared/phone-api";
 import type { Store } from "./state/store";
 
 export const AUTO_ACCEPT_DELAY_MS = 2000;
+/** After a try that failed (League slow to answer, say), how long until the next one. */
+export const RETRY_MS = 1000;
+/** A ready check lasts about 12 s. */
+const MAX_TRIES = 10;
 /** How long ago a phone may have last been connected and still count. */
 export const PHONE_SEEN_MS = 15 * 60_000;
 /** After a dodge, how long a stop in the lobby may last and the next search still be the same queue. */
@@ -48,8 +52,10 @@ function readSetting(file: string | null): boolean {
 export class AutoAccept {
   private on: boolean;
   private timer: NodeJS.Timeout | null = null;
-  /** This ready check was already accepted (or tried). */
+  /** This ready check was already accepted (or is being tried). */
   private done = false;
+  /** Goes up when a ready check is over, so tries for an old one stop. */
+  private round = 0;
   private skipLogged = false;
   /** When this queue started (first seen queueing or with a match found), null outside a queue. */
   private queueStart: number | null = null;
@@ -72,6 +78,8 @@ export class AutoAccept {
   set(on: boolean): void {
     if (on === this.on) return;
     this.on = on;
+    this.done = false;
+    this.round++;
     this.save();
     log.info(on ? "Auto-accept is on (when a phone had Ward open during the queue)" : "Auto-accept is off");
     this.opts.store.setAutoAccept(on);
@@ -79,6 +87,7 @@ export class AutoAccept {
   }
 
   close(): void {
+    this.round++;
     this.cancel();
     this.opts.store.off("change", this.onChange);
   }
@@ -143,6 +152,7 @@ export class AutoAccept {
     if (!AutoAccept.waiting(s)) {
       // Answered (on the phone or the PC) or over: ready for the next one.
       this.cancel();
+      if (this.done) this.round++;
       this.done = false;
       this.skipLogged = false;
       return;
@@ -163,11 +173,19 @@ export class AutoAccept {
     this.timer = null;
     if (!this.on || !AutoAccept.waiting(this.opts.store.state) || !this.phoneAround()) return;
     this.done = true;
-    try {
-      await this.opts.accept();
-      log.info("Match auto-accepted");
-    } catch (e) {
-      log.warn(`Couldn't auto-accept the match: ${(e as Error).message}`);
+    const round = this.round;
+    for (let tries = 1; ; tries++) {
+      try {
+        await this.opts.accept();
+        log.info("Match auto-accepted");
+        return;
+      } catch (e) {
+        if (round !== this.round) return; // answered or over meanwhile
+        log.warn(`Couldn't auto-accept the match: ${(e as Error).message}${tries < MAX_TRIES ? " Trying again." : ""}`);
+      }
+      if (tries >= MAX_TRIES) return;
+      await new Promise((r) => setTimeout(r, RETRY_MS));
+      if (round !== this.round) return;
     }
   }
 }

@@ -12,17 +12,24 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 function fakeHttp(answers: Record<string, unknown>) {
   const gets: string[] = [];
   let hold: Promise<void> | null = null;
+  /** Paths League doesn't answer (a timeout). */
+  const silent = new Set<string>();
   const http = {
     async getOrNull(path: string) {
       gets.push(path);
       if (hold) await hold;
       return path in answers ? answers[path] : null;
     },
+    async read(path: string) {
+      if (silent.has(path)) return { answered: false, value: null };
+      return { answered: true, value: await http.getOrNull(path) };
+    },
   } as unknown as LcuHttp;
   return {
     http,
     gets,
     answers,
+    silent,
     holdGets() {
       let release!: () => void;
       hold = new Promise((r) => (release = r));
@@ -35,6 +42,30 @@ function fakeHttp(answers: Record<string, unknown>) {
 }
 
 const event = (uri: string, data: unknown) => ({ uri, eventType: "Update", data });
+
+describe("store full reads", () => {
+  it("keeps what it has when League doesn't answer, clears it when League says there's nothing", async () => {
+    const lcu = fakeHttp({ [URI.phase]: "ChampSelect", [URI.session]: advanceTo(draftSession(), 0), [URI.pickable]: PICKABLE, [URI.bannable]: BANNABLE });
+    const store = new Store();
+    store.setLcuStatus("connected");
+    store.attach(lcu.http);
+    await tick();
+    expect(store.state.champSelect).not.toBeNull();
+
+    lcu.silent.add(URI.session).add(URI.phase);
+    await store.refreshAll();
+    expect(store.state).toMatchObject({ phase: "ChampSelect" });
+    expect(store.state.champSelect).not.toBeNull();
+
+    lcu.silent.clear();
+    lcu.answers[URI.phase] = "Lobby";
+    delete lcu.answers[URI.session];
+    await store.refreshAll();
+    expect(store.state.phase).toBe("Lobby");
+    expect(store.state.champSelect).toBeNull();
+    store.detach();
+  });
+});
 
 describe("store champion lists", () => {
   it("doesn't let a slow snapshot overwrite a newer event (bans showed 'Can't ban' for everything)", async () => {

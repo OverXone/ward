@@ -186,6 +186,7 @@ describe("store chat", () => {
         gets.push(path);
         return path in answers ? structuredClone(answers[path]) : null;
       },
+      read: async (path: string) => ({ answered: true, value: await http.getOrNull(path) }),
     } as unknown as LcuHttp;
     return { http, gets, answers };
   }
